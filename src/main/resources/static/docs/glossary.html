@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>名詞小辭典 — TradingClickHouse</title>
+  <style>
+    :root {
+      --bg: #12100a; --panel: #1d1a10; --line: #3b3520; --text: #f2eedf;
+      --muted: #b0a684; --accent: #facc15; --code: #0d0b06; --ok: #4ade80; --bad: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: "Segoe UI", "Noto Sans TC", sans-serif; background: var(--bg); color: var(--text);
+      padding: 1.25rem 1.5rem 2.5rem; max-width: 980px; margin: 0 auto; line-height: 1.55;
+    }
+    a { color: #fde68a; }
+    h1 { margin: .4rem 0 .3rem; font-size: 1.55rem; }
+    .lead { color: var(--muted); margin: 0 0 1.1rem; font-size: .95rem; }
+    .toc { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0 0 1.25rem; }
+    .toc a {
+      text-decoration: none; border: 1px solid var(--line); border-radius: 6px;
+      padding: .28rem .55rem; font-size: .85rem; color: var(--text); background: var(--panel);
+    }
+    .toc a:hover { border-color: var(--accent); color: var(--accent); }
+    .term { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.05rem 1.1rem; margin: 0 0 1rem; }
+    .term-head { display: flex; flex-wrap: wrap; gap: .45rem .75rem; align-items: baseline; margin-bottom: .35rem; }
+    .term-name { font-weight: 700; font-size: 1.05rem; }
+    .plain { color: var(--muted); font-size: .92rem; }
+    .explain {
+      margin: .45rem 0 .85rem; padding: .75rem .85rem .8rem; background: rgba(253, 230, 138, .07);
+      border: 1px solid rgba(253, 230, 138, .3); border-radius: 8px; font-size: .95rem;
+    }
+    .explain p { margin: 0 0 .45rem; }
+    .explain p:last-child { margin-bottom: 0; }
+    .explain strong { color: #fff; }
+    .formula {
+      margin: .45rem 0 .65rem; padding: .45rem .65rem; border-left: 3px solid var(--accent);
+      background: var(--code); border-radius: 0 6px 6px 0; font-family: ui-monospace, Consolas, monospace;
+      font-size: .88rem; overflow-x: auto; white-space: pre;
+    }
+    table.data { width: 100%; border-collapse: collapse; font-size: .9rem; margin: .35rem 0 .2rem; }
+    table.data th, table.data td { border: 1px solid var(--line); padding: .38rem .5rem; text-align: left; vertical-align: top; }
+    table.data th { background: var(--code); color: var(--muted); }
+    tr.em td { color: var(--ok); }
+    tr.bad td { color: var(--bad); }
+    .where { font-size: .85rem; color: var(--muted); margin: .5rem 0 0; }
+    code { background: var(--code); border: 1px solid var(--line); border-radius: 4px; padding: 0 .3rem; font-size: .88em; }
+  </style>
+</head>
+<body>
+  <p><a href="/">← 回首頁</a> · <a href="/blueprint/">系統運作藍圖</a> · <a href="/docs/erModel.html">表設計教學</a></p>
+  <h1>名詞小辭典</h1>
+  <p class="lead">每個名詞：白話一句 → 為什麼需要 → 用<strong>種子 Demo 的真實數字</strong>走一遍。種子＝同一交易日 TXF 8 筆＋MTX 4 筆（首頁「種子 Demo」）。權威文字版：<code>docs/名詞小辭典.md</code>。</p>
+
+  <nav class="toc">
+    <a href="#seed">種子資料</a><a href="#olap">OLAP／OLTP</a><a href="#columnar">欄式儲存</a><a href="#ohlcv">OHLCV</a>
+    <a href="#bucket">切桶</a><a href="#vwap">VWAP</a><a href="#turnover">成交金額</a><a href="#buysell">買賣量</a>
+    <a href="#median">中位數口數</a><a href="#idem">冪等匯入</a><a href="#batch">批次寫入</a><a href="#partition">分區</a>
+    <a href="#orderby">排序鍵／稀疏索引</a><a href="#final">FINAL</a><a href="#guard">查詢保護</a><a href="#halfopen">半開區間</a>
+    <a href="#port">Port／Adapter</a><a href="#lowcard">LowCardinality</a>
+  </nav>
+
+  <section class="term" id="seed">
+    <div class="term-head"><span class="term-name">種子資料（Seed）</span><span class="plain">12 筆可手算的教學成交</span></div>
+    <div class="explain"><p><strong>為什麼：</strong>數字小到能用紙筆驗算，才能確認 K 線、VWAP、排行「算得對」。tradeId 固定為 <code>SEED-yyyyMMdd-nn</code>，所以同日再按一次全部算重複。</p></div>
+    <table class="data">
+      <tr><th>#</th><th>時間</th><th>商品</th><th>價</th><th>口數</th><th>方向</th></tr>
+      <tr><td>01</td><td>08:45:05</td><td>TXF</td><td>18000</td><td>2</td><td>BUY</td></tr>
+      <tr><td>02</td><td>08:45:30</td><td>TXF</td><td>18010</td><td>1</td><td>SELL</td></tr>
+      <tr><td>03</td><td>08:45:50</td><td>TXF</td><td>17995</td><td>3</td><td>BUY</td></tr>
+      <tr><td>04</td><td>08:46:10</td><td>TXF</td><td>18020</td><td>1</td><td>BUY</td></tr>
+      <tr><td>05</td><td>08:46:40</td><td>TXF</td><td>18030</td><td>2</td><td>SELL</td></tr>
+      <tr><td>06</td><td>08:47:15</td><td>TXF</td><td>18025</td><td>4</td><td>BUY</td></tr>
+      <tr><td>07</td><td>08:49:59</td><td>TXF</td><td>18040</td><td>1</td><td>SELL</td></tr>
+      <tr><td>08</td><td>08:50:00</td><td>TXF</td><td>18050</td><td>2</td><td>BUY</td></tr>
+      <tr><td>09</td><td>08:45:10</td><td>MTX</td><td>18002</td><td>5</td><td>BUY</td></tr>
+      <tr><td>10</td><td>08:45:40</td><td>MTX</td><td>18008</td><td>3</td><td>SELL</td></tr>
+      <tr><td>11</td><td>08:46:20</td><td>MTX</td><td>18015</td><td>10</td><td>BUY</td></tr>
+      <tr><td>12</td><td>08:51:00</td><td>MTX</td><td>18020</td><td>4</td><td>SELL</td></tr>
+    </table>
+    <p class="where">程式：<code>DemoSeedService#seedTicks</code>；API：<code>POST /api/v1/demo/seed?tradeDate=…</code></p>
+  </section>
+
+  <section class="term" id="olap">
+    <div class="term-head"><span class="term-name">OLAP vs OLTP</span><span class="plain">分析型 vs 交易型資料庫</span></div>
+    <div class="explain">
+      <p><strong>白話：</strong>OLTP（PostgreSQL）＝收銀機，一筆一筆記、隨時改；OLAP（ClickHouse）＝會計年報，一次掃全年做彙總。</p>
+      <p><strong>為什麼要分開：</strong>在交易庫上跑「一年 K 線」會吃滿 I/O，拖慢下單；把成交複製到分析倉，兩邊互不干擾（讀寫分離／CQRS 精神）。</p>
+    </div>
+    <table class="data">
+      <tr><th>問題</th><th>交給誰</th></tr>
+      <tr><td>這張單現在成交了嗎？</td><td>OLTP（交易系統）</td></tr>
+      <tr><td>TXF 今天 5 分 K？去年每天的 VWAP？</td><td>OLAP（本倉 <code>/api/v1/ohlcv</code>、<code>/reports/daily</code>）</td></tr>
+    </table>
+  </section>
+
+  <section class="term" id="columnar">
+    <div class="term-head"><span class="term-name">欄式儲存（Columnar）</span><span class="plain">同一欄的值存在一起</span></div>
+    <div class="explain"><p><strong>為什麼快：</strong>算 K 線只讀 time／price／qty 三欄，tradeId、side 完全不讀；同欄值相似（價格都在 18000 附近），壓縮率高、讀得更少。</p></div>
+    <div class="formula">列式：[SEED-01, TXF, 08:45:05, 18000, 2, BUY] [SEED-02, TXF, 08:45:30, 18010, 1, SELL] …
+欄式：time=[08:45:05, 08:45:30, …]  price=[18000, 18010, …]  qty=[2, 1, …]</div>
+    <p class="where">程式：<code>InMemoryColumnarStore.SymbolColumns</code>（long[] times、long[] quantities、byte[] sides）</p>
+  </section>
+
+  <section class="term" id="ohlcv">
+    <div class="term-head"><span class="term-name">OHLCV（K 線）</span><span class="plain">Open／High／Low／Close／Volume</span></div>
+    <div class="explain"><p><strong>規則：</strong>開＝桶內<strong>成交時間最早</strong>那筆的價；收＝最晚那筆；高／低＝極值；量＝口數加總。看時間不看到達順序，資料亂序補進來也一樣正確。</p></div>
+    <table class="data">
+      <tr><th>TXF 1m 桶</th><th>O</th><th>H</th><th>L</th><th>C</th><th>V</th><th>筆數</th></tr>
+      <tr><td>08:45</td><td>18000</td><td>18010</td><td>17995</td><td>17995</td><td>6</td><td>3</td></tr>
+      <tr><td>08:46</td><td>18020</td><td>18030</td><td>18020</td><td>18030</td><td>3</td><td>2</td></tr>
+      <tr><td>08:47</td><td>18025</td><td>18025</td><td>18025</td><td>18025</td><td>4</td><td>1</td></tr>
+      <tr><td>08:49</td><td>18040</td><td>18040</td><td>18040</td><td>18040</td><td>1</td><td>1</td></tr>
+      <tr><td>08:50</td><td>18050</td><td>18050</td><td>18050</td><td>18050</td><td>2</td><td>1</td></tr>
+    </table>
+    <p class="where">ClickHouse：<code>argMin(price, (trade_time, trade_id))</code>＝開、<code>argMax(…)</code>＝收。程式：<code>TickAggregator#add</code>。</p>
+  </section>
+
+  <section class="term" id="bucket">
+    <div class="term-head"><span class="term-name">切桶（toStartOfInterval）</span><span class="plain">把時間向下取整到週期起點</span></div>
+    <div class="explain"><p><strong>例：</strong>5m 週期下 08:49:59 → 08:45；08:50:00 → 08:50（剛好在邊界，屬於新的一根）。週期只允許 1m／5m／15m／1h／1d（白名單）。</p></div>
+    <table class="data">
+      <tr><th>TXF 5m 桶</th><th>O</th><th>H</th><th>L</th><th>C</th><th>V</th><th>筆數</th><th>成交金額</th></tr>
+      <tr class="em"><td>08:45</td><td>18000</td><td>18040</td><td>17995</td><td>18040</td><td>14</td><td>7</td><td>252215</td></tr>
+      <tr><td>08:50</td><td>18050</td><td>18050</td><td>18050</td><td>18050</td><td>2</td><td>1</td><td>36100</td></tr>
+    </table>
+    <p class="where">程式：<code>CandleInterval#bucketStart</code>（memory）／<code>ClickHouseSql#ohlcv</code>（SQL）。</p>
+  </section>
+
+  <section class="term" id="vwap">
+    <div class="term-head"><span class="term-name">VWAP</span><span class="plain">成交量加權平均價</span></div>
+    <div class="explain"><p><strong>為什麼：</strong>單純平均價會把 1 口和 10 口當成一樣重要；VWAP 依口數加權，代表「今天平均每口成交在什麼價位」。法人拿它衡量執行品質（買在 VWAP 以下＝執行得好）。</p></div>
+    <div class="formula">VWAP = Σ(price × qty) ÷ Σqty    （2 位小數，四捨五入 HALF_UP）</div>
+    <table class="data">
+      <tr><th>商品</th><th>成交金額</th><th>量</th><th>相除</th><th>VWAP</th></tr>
+      <tr class="em"><td>TXF</td><td>288315</td><td>16</td><td>18019.6875</td><td>18019.69</td></tr>
+      <tr><td>MTX</td><td>396264</td><td>22</td><td>18012.0000</td><td>18012.00</td></tr>
+    </table>
+    <p class="where">程式：<code>AnalyticsReportService#vwap</code>（放在 Service，兩種儲存實作數字才一致）。</p>
+  </section>
+
+  <section class="term" id="turnover">
+    <div class="term-head"><span class="term-name">成交金額（Turnover）</span><span class="plain">Σ 價 × 口數</span></div>
+    <div class="explain"><p>本倉以「點數 × 口數」計（未乘契約乘數，教學簡化）；Top-N 依此排序。</p></div>
+    <table class="data">
+      <tr><th>名次</th><th>商品</th><th>成交金額</th><th>量</th><th>筆數</th></tr>
+      <tr class="em"><td>1</td><td>MTX</td><td>396264</td><td>22</td><td>4</td></tr>
+      <tr><td>2</td><td>TXF</td><td>288315</td><td>16</td><td>8</td></tr>
+    </table>
+    <p class="where">API：<code>GET /api/v1/stats/top-symbols?from=…&amp;to=…&amp;limit=5</code>（limit 1～50）。</p>
+  </section>
+
+  <section class="term" id="buysell">
+    <div class="term-head"><span class="term-name">買賣量（sumIf）</span><span class="plain">主動買 vs 主動賣的口數</span></div>
+    <div class="explain"><p>ClickHouse <code>sumIf(quantity, side = 'BUY')</code> 一次掃描同時得到兩個條件加總，不用跑兩次查詢。</p></div>
+    <table class="data">
+      <tr><th>商品</th><th>買量</th><th>賣量</th><th>合計</th></tr>
+      <tr><td>TXF</td><td>2+3+1+4+2 = 12</td><td>1+2+1 = 4</td><td>16</td></tr>
+      <tr><td>MTX</td><td>5+10 = 15</td><td>3+4 = 7</td><td>22</td></tr>
+    </table>
+  </section>
+
+  <section class="term" id="median">
+    <div class="term-head"><span class="term-name">中位數口數（quantileExact）</span><span class="plain">排序後中間那筆的口數</span></div>
+    <div class="explain"><p>規則同 ClickHouse <code>quantileExact(0.5)</code>：排序後取索引 floor(n ÷ 2)。比平均更不受大單影響。</p></div>
+    <table class="data">
+      <tr><th>商品</th><th>口數排序後</th><th>n</th><th>索引</th><th>中位數</th></tr>
+      <tr><td>TXF</td><td>1,1,1,2,2,2,3,4</td><td>8</td><td>4</td><td>2</td></tr>
+      <tr><td>MTX</td><td>3,4,5,10</td><td>4</td><td>2</td><td>5</td></tr>
+    </table>
+  </section>
+
+  <section class="term" id="idem">
+    <div class="term-head"><span class="term-name">冪等匯入（ReplacingMergeTree）</span><span class="plain">同 tradeId 重送只算一次</span></div>
+    <div class="explain">
+      <p><strong>為什麼：</strong>ClickHouse 沒有 UNIQUE 約束。本倉兩層：匯入前 <code>IN (...)</code> 查已存在的 tradeId；表引擎 ReplacingMergeTree 在背景合併時保留一列，查詢加 FINAL。</p>
+      <p>重送回 <strong>200</strong>（不是 409），只是 inserted=0——分析倉的上游重試很常見，冪等比拒絕好用。</p>
+    </div>
+    <table class="data">
+      <tr><th>動作</th><th>inserted</th><th>duplicates</th></tr>
+      <tr><td>種子第一次</td><td>12</td><td>0</td></tr>
+      <tr class="em"><td>種子第二次（同日）</td><td>0</td><td>12</td></tr>
+      <tr><td>8 個種子請求同時送（同日）</td><td>合計 12</td><td>合計 84</td></tr>
+    </table>
+  </section>
+
+  <section class="term" id="batch">
+    <div class="term-head"><span class="term-name">批次寫入（Batch insert）</span><span class="plain">每 5000 筆一次 INSERT</span></div>
+    <div class="explain"><p><strong>為什麼：</strong>ClickHouse 每次 INSERT 會產生一個 data part，背景再合併。逐筆寫會產生大量小 part，合併追不上就報 <code>Too many parts</code>。「少次大批」是硬規則。</p></div>
+    <table class="data">
+      <tr><th>灌入筆數</th><th>batch-size</th><th>batches</th></tr>
+      <tr><td>12（種子）</td><td>5000</td><td>1</td></tr>
+      <tr><td>12000</td><td>5000</td><td>3</td></tr>
+      <tr><td>20000（首頁預設）</td><td>5000</td><td>4</td></tr>
+    </table>
+    <p class="where">設定：<code>trading.analytics.batch-size</code>；指標：<code>analytics_ingest_trades_total{result=inserted|duplicate}</code>。</p>
+  </section>
+
+  <section class="term" id="partition">
+    <div class="term-head"><span class="term-name">分區（PARTITION BY）</span><span class="plain">依月份把資料切成獨立區塊</span></div>
+    <div class="explain"><p><code>PARTITION BY toYYYYMM(trade_time)</code>：查某天只讀那個月的分區；刪舊資料直接 <code>ALTER TABLE … DROP PARTITION 202501</code>，比逐列 DELETE 快得多。分區不要切太細（例如每天），part 太多反而變慢。</p></div>
+    <table class="data">
+      <tr><th>成交日</th><th>分區</th></tr>
+      <tr><td>2026-12-22（種子）</td><td>202612</td></tr>
+      <tr><td>2026-12-21（大量灌入預設）</td><td>202612</td></tr>
+    </table>
+  </section>
+
+  <section class="term" id="orderby">
+    <div class="term-head"><span class="term-name">排序鍵／稀疏主索引</span><span class="plain">ORDER BY (symbol, trade_time, trade_id)</span></div>
+    <div class="explain"><p>資料在磁碟上依排序鍵排好，每 8192 列（一個 granule）記一個索引標記。查「TXF 08:45～08:50」時，索引直接定位到那一小段，跳過 MTX 與其他時段。最常過濾的欄放最前面。</p></div>
+    <table class="data">
+      <tr><th>查詢條件</th><th>能用排序鍵跳過資料嗎</th></tr>
+      <tr class="em"><td>symbol = 'TXF' AND trade_time 在某段</td><td>能（前綴完全吻合）</td></tr>
+      <tr><td>只有 trade_time 在某段</td><td>部分（第一鍵沒過濾，效果較差）</td></tr>
+      <tr class="bad"><td>trade_id = 'X'</td><td>不能 → 所以另加 bloom_filter 跳數索引</td></tr>
+    </table>
+  </section>
+
+  <section class="term" id="final">
+    <div class="term-head"><span class="term-name">FINAL</span><span class="plain">查詢時強制套用合併後的結果</span></div>
+    <div class="explain"><p>ReplacingMergeTree 的去重發生在背景合併，時間不固定；合併前同一 tradeId 可能還有兩列。<code>FROM trade_ticks FINAL</code> 讓查詢當下就只看到一列。代價是較慢；資料量很大時可改定期 <code>OPTIMIZE … FINAL</code> 或物化彙總表。</p></div>
+  </section>
+
+  <section class="term" id="guard">
+    <div class="term-head"><span class="term-name">查詢保護（max-candles）</span><span class="plain">單次 K 線最多 5000 根</span></div>
+    <div class="explain"><p>預估根數 = ceil(時間窗秒數 ÷ 週期秒數)。超過上限回 400，要求改用大週期——前端畫不出 1 萬根，分析倉也不該被一個請求吃滿。</p></div>
+    <table class="data">
+      <tr><th>週期</th><th>時間窗</th><th>預估根數</th><th>結果</th></tr>
+      <tr><td>1m</td><td>1 天</td><td>1440</td><td>200</td></tr>
+      <tr class="bad"><td>1m</td><td>7 天</td><td>10080</td><td>400 time window too large</td></tr>
+      <tr><td>1d</td><td>1 年</td><td>365</td><td>200</td></tr>
+    </table>
+  </section>
+
+  <section class="term" id="halfopen">
+    <div class="term-head"><span class="term-name">半開區間 [from, to)</span><span class="plain">含起點、不含終點</span></div>
+    <div class="explain"><p>相鄰時間窗（今天／明天、這 5 分／下 5 分）首尾相接時不會重複計算同一筆。首頁查「交易日整天」＝ [D 00:00, D+1 00:00)。</p></div>
+    <table class="data">
+      <tr><th>時間窗</th><th>08:50:00 那筆算不算</th></tr>
+      <tr><td>[08:45, 08:50)</td><td>不算（量 14）</td></tr>
+      <tr><td>[08:50, 08:55)</td><td>算（量 2）</td></tr>
+    </table>
+  </section>
+
+  <section class="term" id="port">
+    <div class="term-head"><span class="term-name">Port／Adapter（雙實作）</span><span class="plain">介面在中間，實作可替換</span></div>
+    <div class="explain"><p>Service 只認 <code>TradeAnalyticsStore</code> 介面。預設 <code>memory</code>（免 Docker、進 check）；<code>clickhouse</code> profile 接真 ClickHouse。兩者跑同一份契約測試 <code>TradeAnalyticsStoreContract</code>，數字必須一模一樣。</p></div>
+    <table class="data">
+      <tr><th>設定</th><th>實作</th><th>何時用</th></tr>
+      <tr><td><code>trading.analytics.store=memory</code></td><td>InMemoryColumnarStore</td><td>本機 Demo、check、CI</td></tr>
+      <tr><td><code>--spring.profiles.active=clickhouse</code></td><td>ClickHouseTradeStore</td><td>docker compose 起 ClickHouse 後</td></tr>
+    </table>
+  </section>
+
+  <section class="term" id="lowcard">
+    <div class="term-head"><span class="term-name">LowCardinality</span><span class="plain">低基數字串欄的字典編碼</span></div>
+    <div class="explain"><p>商品代碼只有幾十種，卻重複上億次。<code>LowCardinality(String)</code> 把它存成「字典 + 小整數」，省空間、GROUP BY symbol 也更快。</p></div>
+    <table class="data">
+      <tr><th>原值</th><th>字典編號</th></tr>
+      <tr><td>MTX</td><td>1</td></tr>
+      <tr><td>TE</td><td>2</td></tr>
+      <tr><td>TXF</td><td>3</td></tr>
+    </table>
+  </section>
+</body>
+</html>

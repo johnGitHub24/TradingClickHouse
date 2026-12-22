@@ -1,0 +1,5 @@
+{
+  "name": "trading-protection-ui-smoke",
+  "private": true,
+  "dependencies": { "puppeteer": "24.42.0" }
+}

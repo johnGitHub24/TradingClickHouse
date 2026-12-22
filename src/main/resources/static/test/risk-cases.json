@@ -1,0 +1,61 @@
+{
+  "source": "docs/testing.md §風險情境測試",
+  "cases": [
+    {
+      "caseId": "CONC-001",
+      "category": "Concurrency",
+      "verifies": "8 條執行緒同時對同一交易日寫入同一批 tradeId（單元：直接呼叫 InMemoryColumnarStore.insertNew 500 筆；整合：8 個 POST /demo/seed）→ 合計只寫入一次、其餘全算 duplicates，資料筆數正確",
+      "testClass": "InMemoryColumnarStoreTest／ConcurrencyIntegrationTest",
+      "runner": "可執行（8 個種子請求 Promise.all → Σinserted=12、Σduplicates=84）",
+      "bugFixed": ""
+    },
+    {
+      "caseId": "INGEST-002",
+      "category": "Idempotency",
+      "verifies": "同一批成交重送 → HTTP 200、inserted=0、duplicates=N；報表筆數與量不變（同 tradeId 只算一次）；同一批內自己重複也只寫一次",
+      "testClass": "TradeIngestServiceTest／TradeAnalyticsStoreContract／IngestIntegrationTest",
+      "runner": "可執行（POST /api/v1/trades 兩次）",
+      "bugFixed": ""
+    },
+    {
+      "caseId": "SEED-001",
+      "category": "Idempotency",
+      "verifies": "同日種子兩次 → 12 筆然後 0 筆；tradeId＝SEED-yyyyMMdd-nn 決定性產生",
+      "testClass": "DemoSeedServiceTest／DemoIntegrationTest",
+      "runner": "可執行（主劇情 SEED-001）",
+      "bugFixed": ""
+    },
+    {
+      "caseId": "OHLCV-003",
+      "category": "Query protection",
+      "verifies": "1m × 7 天＝10080 根 > 5000 → 400；週期不在白名單 → 400；from ≥ to → 400；symbol 含注入字元 → 400（不打到分析倉）",
+      "testClass": "OhlcvQueryServiceTest／OhlcvIntegrationTest",
+      "runner": "可執行（三種 400）",
+      "bugFixed": ""
+    },
+    {
+      "caseId": "CH-001",
+      "category": "SQL safety",
+      "verifies": "ClickHouse SQL 只綁定 ? 參數；唯一拼接片段 INTERVAL 來自 enum 白名單；所有查詢帶 FINAL；DDL 含 ReplacingMergeTree／PARTITION BY／ORDER BY",
+      "testClass": "ClickHouseSqlTest／ClickHouseTradeStoreTest（真 ClickHouse：ClickHouseLiveContractTest，gradlew clickhouseTest，不進 check）",
+      "runner": "N/A（單元層專屬；Runner 走 memory 分析倉）",
+      "bugFixed": ""
+    },
+    {
+      "caseId": "—",
+      "category": "Kafka",
+      "verifies": "N/A：無 Kafka 依賴；成交以 REST 批次匯入（正式環境可改 ClickHouse Kafka Engine 直接消費）",
+      "testClass": "—",
+      "runner": "N/A",
+      "bugFixed": ""
+    },
+    {
+      "caseId": "—",
+      "category": "Security",
+      "verifies": "N/A：無 Spring Security（教學 Demo）；ClickHouse 密碼只走 .env 的 CLICKHOUSE_PASSWORD，yml／compose 無預設",
+      "testClass": "—",
+      "runner": "N/A",
+      "bugFixed": ""
+    }
+  ]
+}

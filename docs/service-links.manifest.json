@@ -1,0 +1,58 @@
+{
+  "project": "TradingClickHouse",
+  "note": "SSOT: only services this project ships (service-verification-panel.md)；含頁面功能入口",
+  "groups": [
+    {
+      "title": "本機 API",
+      "items": [
+        { "label": "Health", "url": "http://localhost:8109/actuator/health", "probe": true },
+        { "label": "Swagger UI", "url": "http://localhost:8109/swagger-ui.html", "probe": true },
+        { "label": "OpenAPI JSON", "url": "http://localhost:8109/v3/api-docs", "probe": false },
+        { "label": "Prometheus 指標", "url": "http://localhost:8109/actuator/prometheus", "probe": true, "hint": "analytics_ingest_trades_total" },
+        { "label": "倉庫摘要 API", "url": "http://localhost:8109/api/v1/stats/summary", "probe": true }
+      ]
+    },
+    {
+      "title": "同埠 Demo / L1",
+      "items": [
+        { "label": "首頁 Demo", "url": "http://localhost:8109/", "probe": true },
+        { "label": "系統運作藍圖", "url": "http://localhost:8109/blueprint/", "probe": true },
+        { "label": "L1 UI Smoke Runner", "url": "http://localhost:8109/test/runner.html", "probe": true, "hint": "SEED／OHLCV／REPORT／STATS／BULK／DASH" },
+        { "label": "服務驗證總表", "url": "http://localhost:8109/docs/portals/service-links.html", "probe": true },
+        { "label": "測試報告", "url": "http://localhost:8109/docs/portals/test-reports.html", "probe": true }
+      ]
+    },
+    {
+      "title": "頁面功能入口",
+      "items": [
+        { "label": "名詞小辭典", "url": "http://localhost:8109/docs/glossary.html", "probe": true, "hint": "完整數據案例" },
+        { "label": "名詞摘要（本頁）", "url": "http://localhost:8109/#glossary-home", "probe": false },
+        { "label": "操作手冊", "url": "http://localhost:8109/manual/", "probe": true },
+        { "label": "系統運作藍圖", "url": "http://localhost:8109/blueprint/", "probe": true },
+        { "label": "K 線區", "url": "http://localhost:8109/#panel-ohlcv", "probe": false },
+        { "label": "每日報表區", "url": "http://localhost:8109/#panel-report", "probe": false },
+        { "label": "Top-N 區", "url": "http://localhost:8109/#panel-top", "probe": false },
+        { "label": "重點程式面板", "url": "http://localhost:8109/#story-panel", "probe": false, "hint": "範例 ⇄ 程式 對照" },
+        { "label": "L1 UI Smoke Runner", "url": "http://localhost:8109/test/runner.html", "probe": true }
+      ]
+    },
+    {
+      "title": "學習文件",
+      "items": [
+        { "label": "名詞小辭典", "url": "http://localhost:8109/docs/glossary.html", "probe": true },
+        { "label": "架構", "url": "http://localhost:8109/docs/architecture.html", "probe": true },
+        { "label": "ER／表設計教學", "url": "http://localhost:8109/docs/erModel.html", "probe": true },
+        { "label": "codeGraphic", "url": "http://localhost:8109/docs/codeGraphic.html", "probe": true },
+        { "label": "系統運作藍圖", "url": "http://localhost:8109/blueprint/", "probe": true },
+        { "label": "操作手冊", "url": "http://localhost:8109/manual/", "probe": true }
+      ]
+    },
+    {
+      "title": "選用：真 ClickHouse（docker compose）",
+      "items": [
+        { "label": "ClickHouse Play", "url": "http://localhost:8123/play", "probe": false, "optional": true, "hint": "clickhouse profile 才需要" },
+        { "label": "ClickHouse ping", "url": "http://localhost:8123/ping", "probe": false, "optional": true }
+      ]
+    }
+  ]
+}

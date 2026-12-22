@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TradingClickHouse — 系統運作藍圖</title>
+  <script type="module">
+    import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs';
+    mermaid.initialize({ startOnLoad: true, theme: 'dark' });
+  </script>
+  <style>
+    :root {
+      --bg: #12100a; --card: #1d1a10; --line: #3b3520; --text: #f2eedf;
+      --muted: #b0a684; --accent: #facc15;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: "Segoe UI", "Noto Sans TC", sans-serif;
+      background: radial-gradient(900px 500px at 8% -10%, #3a2f0c, var(--bg));
+      color: var(--text); line-height: 1.65; min-height: 100vh;
+    }
+    .wrap { max-width: 960px; margin: 0 auto; padding: 1.75rem 1.25rem 3rem; }
+    h1 { margin: 0 0 .35rem; font-size: 1.55rem; }
+    h1 span { color: var(--accent); }
+    .sub { color: var(--muted); margin: 0 0 1.1rem; }
+    .links a { color: #fde68a; margin-right: 1rem; text-decoration: none; }
+    .links a:hover { text-decoration: underline; }
+    .card {
+      background: var(--card); border: 1px solid var(--line); border-radius: .6rem;
+      padding: 1rem 1.15rem; margin-bottom: 1rem;
+    }
+    .card h2 { margin: 0 0 .55rem; font-size: 1.05rem; color: var(--accent); }
+    ul, ol { margin: .4rem 0 0; padding-left: 1.25rem; }
+    li { margin: .28rem 0; }
+    code { background: #0d0b06; border: 1px solid var(--line); border-radius: .25rem; padding: 0 .35rem; font-size: .9em; }
+    .tag {
+      display: inline-block; background: rgba(250,204,21,.15); color: var(--accent);
+      border: 1px solid #6b5a14; border-radius: .3rem; padding: .05rem .45rem; font-size: .75rem;
+      margin-left: .35rem; vertical-align: middle;
+    }
+    .explain {
+      margin: .35rem 0 .65rem; padding: .65rem .75rem;
+      background: rgba(253, 230, 138, .06); border: 1px solid rgba(253, 230, 138, .28);
+      border-radius: 8px; font-size: .93rem;
+    }
+    .explain p { margin: 0 0 .35rem; }
+    .explain p:last-child { margin-bottom: 0; }
+    .explain strong { color: #fff; }
+    .note {
+      font-size: .88rem; color: var(--muted); border-left: 3px solid var(--accent);
+      padding: .45rem .75rem; background: #0d0b06; margin: .7rem 0 0;
+    }
+    .mermaid {
+      background: #0d0b06; border: 1px solid var(--line); border-radius: 10px;
+      padding: 1rem; overflow-x: auto; margin: .7rem 0;
+    }
+    table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+    th, td { border: 1px solid var(--line); padding: .4rem .55rem; text-align: left; vertical-align: top; }
+    th { background: #0d0b06; color: var(--muted); }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Trading<span>ClickHouse</span> 系統運作藍圖</h1>
+  <p class="sub">埠 <code>8109</code> · 歷史成交分析倉（OHLCV・報表・統計）。每張圖前後有<strong>中文詳細解釋</strong>（C9）。權威：SPEC／architecture／名詞小辭典。</p>
+  <p class="links">
+    <a href="/">← 回首頁</a>
+    <a href="/docs/glossary.html"><strong>名詞小辭典</strong></a>
+    <a href="/docs/codeGraphic.html">CodeGraphic</a>
+    <a href="/docs/erModel.html">表設計教學</a>
+    <a href="/manual/">操作手冊</a>
+    <a href="/swagger-ui.html">Swagger</a>
+    <a href="/test/runner.html">UI Smoke</a>
+  </p>
+
+  <section class="card">
+    <h2>0. 這頁在講什麼 <span class="tag">先看這</span></h2>
+    <div class="explain">
+      <p><strong>這是在做什麼？</strong>交易系統每天產生大量成交 tick。下單用的資料庫（OLTP）擅長「改一筆」，卻不擅長「掃一年算 K 線」。本專案示範把成交<strong>批次匯入分析倉（ClickHouse 這類 OLAP）</strong>，再回答 K 線、每日報表、排行等歷史問題。</p>
+      <p><strong>怎麼讀本頁？</strong>每一節先讀黃框「中文說明」，再看圖與數據表；圖上的類別名可對首頁 hover tip 與「▼ 重點程式」。</p>
+    </div>
+    <ul>
+      <li><strong>匯入</strong> — 成交批次寫入；同 tradeId 重送只算一次（冪等）。</li>
+      <li><strong>K 線</strong> — 依週期（1m／5m／15m／1h／1d）把成交切桶，算開高低收量。</li>
+      <li><strong>報表</strong> — 每商品每日：筆數、量、成交金額、VWAP、買賣量、中位數口數。</li>
+      <li><strong>統計</strong> — 時間窗內成交金額 Top-N、倉庫摘要（筆數、分區）。</li>
+      <li><strong>雙實作</strong> — 預設 memory 欄式倉（免 Docker、進 check）；<code>clickhouse</code> profile 換真 ClickHouse，API 與數字完全相同。</li>
+    </ul>
+  </section>
+
+  <section class="card">
+    <h2>1. 主流程（C9）</h2>
+    <div class="explain">
+      <p><strong>這是在做什麼？</strong>一條線走完：成交來源 → 批次匯入 → 分析倉 → 四種查詢 → 前台畫 K 線與表格。</p>
+      <p><strong>怎麼讀？</strong>左→右是資料流向。寫入只有一條路（<code>TradeIngestService#ingestTicks</code>），API 匯入、種子、大量灌入都走它。</p>
+    </div>
+    <div class="mermaid">
+flowchart LR
+  OMS["交易系統 OLTP<br/>撮合／成交回報"] -->|"POST /api/v1/trades（批次）"| Ingest["TradeIngestService<br/>正規化＋每 5000 筆一批"]
+  Demo["種子 12 筆／大量灌入 N 筆<br/>POST /api/v1/demo/*"] --> Ingest
+  Ingest --> Store[("分析倉<br/>TradeAnalyticsStore")]
+  Store --> K["K 線<br/>GET /ohlcv"]
+  Store --> R["每日報表＋VWAP<br/>GET /reports/daily"]
+  Store --> T["Top-N 成交金額<br/>GET /stats/top-symbols"]
+  Store --> S["倉庫摘要<br/>GET /stats/summary"]
+  K --> UI["前台 SVG K 線／表格"]
+  R --> UI
+  T --> UI
+    </div>
+    <p class="note"><strong>數據例：</strong>種子 12 筆 → 5m K 線 TXF 第一根 O=18000 H=18040 L=17995 C=18040 V=14；每日報表 TXF VWAP=18019.69、MTX VWAP=18012.00；Top-N：MTX 396264 &gt; TXF 288315。</p>
+  </section>
+
+  <section class="card">
+    <h2>2. 為什麼要分析倉：列式 vs 欄式</h2>
+    <div class="explain">
+      <p><strong>這是在做什麼？</strong>同樣 1 億筆成交，算 K 線只需要「時間、價格、口數」三欄。列式（PostgreSQL）一列一列存，讀一筆就得把整列（含 tradeId、side…）都讀進來；欄式（ClickHouse）每欄獨立存，只讀需要的三欄，而且同欄值相近、壓縮率高。</p>
+      <p><strong>怎麼讀？</strong>上面是列式的讀取路徑，下面是欄式；粗框是「算 K 線真正需要的資料」。</p>
+    </div>
+    <div class="mermaid">
+flowchart TB
+  subgraph Row["列式 OLTP：一列 = 一筆成交"]
+    R1["SEED-01 | TXF | 08:45:05 | 18000 | 2 | BUY"]
+    R2["SEED-02 | TXF | 08:45:30 | 18010 | 1 | SELL"]
+  end
+  subgraph Col["欄式 OLAP：一欄 = 一個陣列"]
+    C1["trade_time[] 08:45:05, 08:45:30, …"]
+    C2["price[] 18000, 18010, …"]
+    C3["quantity[] 2, 1, …"]
+    C4["trade_id[] / side[]（K 線不讀）"]
+  end
+  Q["算 K 線"] -->|"整列都要讀"| Row
+  Q -->|"只讀 3 欄"| C1
+  Q --> C2
+  Q --> C3
+    </div>
+    <table>
+      <tr><th>面向</th><th>OLTP（PostgreSQL）</th><th>OLAP（ClickHouse）</th></tr>
+      <tr><td>典型操作</td><td>下單、改單、查一筆</td><td>掃百萬～億列做聚合</td></tr>
+      <tr><td>寫入</td><td>逐筆、交易一致</td><td>批次（每次 INSERT 數千筆以上）</td></tr>
+      <tr><td>更新／刪除</td><td>隨時</td><td>盡量不做；用 ReplacingMergeTree 或整個分區 DROP</td></tr>
+      <tr><td>唯一約束</td><td>有（UNIQUE）</td><td>沒有 → 冪等要自己設計</td></tr>
+    </table>
+    <p class="note">本倉 memory 實作也照欄式排：<code>InMemoryColumnarStore</code> 內每商品一組 <code>times[]／quantities[]／sides[]</code>。</p>
+  </section>
+
+  <section class="card">
+    <h2>3. 匯入與冪等（同 tradeId 只算一次）</h2>
+    <div class="explain">
+      <p><strong>這是在做什麼？</strong>上游重送（網路重試、補檔）在分散式系統是常態。ClickHouse 沒有 UNIQUE，所以用兩層保護：①匯入前用 <code>IN (...)</code> 查哪些 tradeId 已存在（bloom_filter 索引加速）②表引擎 <code>ReplacingMergeTree</code> 在背景合併時再去重一次，查詢加 <code>FINAL</code> 確保合併前也只看到一列。</p>
+      <p><strong>怎麼讀？</strong>菱形是判斷；綠色是最後寫入的列數。重送回 200，不報錯，只是 inserted=0。</p>
+    </div>
+    <div class="mermaid">
+flowchart TD
+  A["收到 N 筆"] --> B["價格正規化 2 位小數<br/>3 位以上 → 400"]
+  B --> C["切成每 5000 筆一段"]
+  C --> D{"同一段內 tradeId 重複？"}
+  D -->|是| D2["只留第一筆"]
+  D -->|否| E
+  D2 --> E{"分析倉已存在？<br/>SELECT trade_id … IN (?,?,…)"}
+  E -->|已存在| F["算進 duplicates"]
+  E -->|新的| G["batch INSERT"]
+  G --> H["ReplacingMergeTree 背景合併<br/>查詢一律 FINAL"]
+    </div>
+    <table>
+      <tr><th>動作</th><th>received</th><th>inserted</th><th>duplicates</th><th>batches</th></tr>
+      <tr><td>種子（第一次）</td><td>12</td><td>12</td><td>0</td><td>1</td></tr>
+      <tr><td>種子（同日第二次）</td><td>12</td><td>0</td><td>12</td><td>1</td></tr>
+      <tr><td>大量灌入 20000</td><td>20000</td><td>20000</td><td>0</td><td>4</td></tr>
+      <tr><td>8 個種子請求同時送（CONC-001）</td><td>96</td><td>12</td><td>84</td><td>8</td></tr>
+    </table>
+    <p class="note">為什麼一定要批次：ClickHouse 每次 INSERT 產生一個 data part，逐筆寫會讓背景合併追不上（Too many parts）。指標 <code>analytics_ingest_trades_total{result=…}</code> 在 <a href="/actuator/prometheus">/actuator/prometheus</a>。</p>
+  </section>
+
+  <section class="card">
+    <h2>4. K 線怎麼切桶（OHLCV）</h2>
+    <div class="explain">
+      <p><strong>這是在做什麼？</strong>把每筆成交時間<strong>向下取整</strong>到週期起點（ClickHouse <code>toStartOfInterval</code>），同一桶內算：開＝最早一筆的價、高＝最高、低＝最低、收＝最晚一筆的價、量＝口數加總。</p>
+      <p><strong>怎麼讀？</strong>看表格「所屬 5m 桶」欄：08:49:59 仍屬 08:45；08:50:00 剛好在邊界，屬於新的一根。開／收看的是<strong>成交時間</strong>不是到達順序（亂序也正確）。</p>
+    </div>
+    <div class="mermaid">
+flowchart LR
+  A["查詢：symbol=TXF interval=5m<br/>[from, to)"] --> G{"三道守門<br/>白名單／from 早於 to／≤5000 根"}
+  G -->|不通過| X["400"]
+  G -->|通過| B["只讀 TXF 分片的 time/price/qty"]
+  B --> C["bucket = toStartOfInterval(time, 5 MINUTE)"]
+  C --> D["每桶：argMin/max/min/argMax/sum/count"]
+  D --> E["依桶排序回傳"]
+    </div>
+    <table>
+      <tr><th>成交時間</th><th>價</th><th>量</th><th>所屬 5m 桶</th></tr>
+      <tr><td>08:45:05</td><td>18000</td><td>2</td><td>08:45（開）</td></tr>
+      <tr><td>08:45:30</td><td>18010</td><td>1</td><td>08:45</td></tr>
+      <tr><td>08:45:50</td><td>17995</td><td>3</td><td>08:45（低）</td></tr>
+      <tr><td>08:46:10 ～ 08:47:15</td><td>18020／18030／18025</td><td>1／2／4</td><td>08:45</td></tr>
+      <tr><td>08:49:59</td><td>18040</td><td>1</td><td>08:45（高、收）</td></tr>
+      <tr><td>08:50:00</td><td>18050</td><td>2</td><td><strong>08:50（新的一根）</strong></td></tr>
+    </table>
+    <p class="note">結果：08:45 O=18000 H=18040 L=17995 C=18040 V=14（7 筆、金額 252215）；08:50 O=H=L=C=18050 V=2。Case：OHLCV-001～003。</p>
+  </section>
+
+  <section class="card">
+    <h2>5. 表設計：分區、排序鍵、引擎（C10）</h2>
+    <div class="explain">
+      <p><strong>這是在做什麼？</strong>分析倉只有一張事實表 <code>trade_ticks</code>（星狀模型的中心），沒有外鍵。效能靠三件事：<strong>月分區</strong>（查某天只讀那個月）、<strong>排序鍵 (symbol, trade_time, trade_id)</strong>（稀疏主索引直接跳到某商品某時段）、<strong>ReplacingMergeTree</strong>（去重）。</p>
+      <p><strong>怎麼讀？</strong>下圖是欄位與型別；右邊的「維度」是未來可擴充的商品主檔（本倉未實作，僅示意關係）。</p>
+    </div>
+    <div class="mermaid">
+erDiagram
+  TRADE_TICKS {
+    String trade_id "冪等鍵（排序鍵第 3 位）"
+    LowCardinality_String symbol "排序鍵第 1 位"
+    DateTime64_3 trade_time "排序鍵第 2 位、分區依據"
+    Date trade_date "MATERIALIZED toDate(trade_time)"
+    Decimal_18_2 price "不用 Float"
+    UInt32 quantity
+    Enum8 side "BUY=1 SELL=2"
+    DateTime64_3 ingested_at "ReplacingMergeTree 版本欄"
+  }
+  SYMBOL_DIM {
+    String symbol
+    String name
+    Decimal tick_size
+  }
+  SYMBOL_DIM ||--o{ TRADE_TICKS : "商品（示意，未實作）"
+    </div>
+    <table>
+      <tr><th>設計</th><th>寫法</th><th>效果（白話）</th></tr>
+      <tr><td>引擎</td><td><code>ReplacingMergeTree(ingested_at)</code></td><td>排序鍵相同的列合併時只留一列 → 冪等</td></tr>
+      <tr><td>分區</td><td><code>PARTITION BY toYYYYMM(trade_time)</code></td><td>查 2026-12-22 只讀 202612；刪舊資料整區 DROP</td></tr>
+      <tr><td>排序鍵</td><td><code>ORDER BY (symbol, trade_time, trade_id)</code></td><td>「TXF 今天上午」是一段連續資料，跳過其他</td></tr>
+      <tr><td>跳數索引</td><td><code>bloom_filter</code> on trade_id</td><td>匯入查重 <code>IN (...)</code> 時跳過不可能含該 id 的 granule</td></tr>
+      <tr><td>低基數</td><td><code>LowCardinality(String)</code></td><td>商品種類少 → 字典編碼，省空間、GROUP BY 快</td></tr>
+    </table>
+    <p class="note">權威：<code>docs/資料庫設計.md</code>；教學：<a href="/docs/erModel.html">/docs/erModel.html</a>；SQL 唯一出處：<code>ClickHouseSql</code>（CH-001 逐字檢查）。</p>
+  </section>
+
+  <section class="card">
+    <h2>6. Runtime 分層與雙實作（Ports &amp; Adapters）</h2>
+    <div class="explain">
+      <p><strong>這是在做什麼？</strong>Service 只依賴介面 <code>TradeAnalyticsStore</code>（port）；用設定決定接哪個實作（adapter）。預設 memory：免 Docker、<code>check</code> 全綠；<code>clickhouse</code> profile：接真 ClickHouse（JDBC + Hikari）。兩者跑同一份契約測試，數字必須一模一樣。</p>
+      <p><strong>怎麼讀？</strong>左→右＝呼叫方向；虛線＝依設定二選一。</p>
+    </div>
+    <div class="mermaid">
+flowchart LR
+  Browser["Browser static :8109"] --> Ctrl["REST Controllers<br/>Ingest／Analytics／Demo"]
+  Ctrl --> Svc["application Services<br/>Ingest／Ohlcv／Report／DemoSeed"]
+  Svc --> Port["TradeAnalyticsStore（port）"]
+  Port -.->|"trading.analytics.store=memory（預設）"| Mem["InMemoryColumnarStore<br/>欄式陣列＋讀寫鎖"]
+  Port -.->|"clickhouse profile"| CH["ClickHouseTradeStore<br/>JdbcTemplate＋ClickHouseSql"]
+  CH --> DB[("ClickHouse :8123<br/>docker compose")]
+    </div>
+    <table>
+      <tr><th>層</th><th>套件</th><th>職責（白話）</th></tr>
+      <tr><td>前台</td><td><code>static/</code></td><td>按鈕、SVG K 線、表格、hover tip、重點程式</td></tr>
+      <tr><td>API</td><td><code>api/*Controller</code></td><td>HTTP ⇄ Java；@Valid；不碰儲存層</td></tr>
+      <tr><td>應用</td><td><code>application/*Service</code></td><td>分批、查詢保護、VWAP、Demo 資料</td></tr>
+      <tr><td>領域</td><td><code>domain</code></td><td>TradeTick、Candle、CandleInterval（白名單）</td></tr>
+      <tr><td>基礎建設</td><td><code>infrastructure</code></td><td>port＋memory／ClickHouse 兩個 adapter</td></tr>
+    </table>
+    <p class="note">真 ClickHouse 驗證：<code>docker compose up -d clickhouse</code> → <code>.\gradlew.bat clickhouseTest</code>（讀 <code>.env</code> 的 CLICKHOUSE_PASSWORD，不進 check）。</p>
+  </section>
+
+  <section class="card">
+    <h2>7. 建議操作順序（對齊 Demo）</h2>
+    <ol>
+      <li>開首頁 → health UP、store memory。</li>
+      <li><strong>種子 Demo</strong> → inserted=12；再按一次 → duplicates=12（冪等）。</li>
+      <li><strong>查 K 線</strong>（TXF・5m）→ 2 根；切 1m → 5 根；切 MTX 看另一商品。</li>
+      <li><strong>每日報表</strong> → VWAP 18019.69／18012.00。</li>
+      <li><strong>成交金額 Top-N</strong> → MTX 第一。</li>
+      <li><strong>大量灌入</strong> 20000 筆（灌入日＝前一天）→ 把交易日改成前一天，看 1h K 線 6 根、報表 3 個商品。</li>
+      <li><strong>倉庫摘要</strong> → 總筆數、分區清單；展開「▼ 重點程式」看數據表。</li>
+    </ol>
+    <p class="note">驗收：<code>.\scripts\check.ps1</code>；真開埠 <code>.\docs\run-release-gate.ps1</code>；手冊 <code>.\docs\run-manual.ps1</code>。</p>
+  </section>
+</div>
+</body>
+</html>

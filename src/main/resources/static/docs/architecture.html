@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>架構 — TradingClickHouse</title>
+  <style>
+    body { font-family: "Segoe UI", "Noto Sans TC", sans-serif; background: #12100a; color: #f2eedf; padding: 1.5rem; max-width: 900px; margin: 0 auto; line-height: 1.6; }
+    a { color: #fde68a; }
+    code { background: #1d1a10; padding: .1rem .35rem; border-radius: 4px; }
+    table { border-collapse: collapse; width: 100%; font-size: .92rem; }
+    th, td { border: 1px solid #3b3520; padding: .4rem .55rem; text-align: left; vertical-align: top; }
+    th { background: #1d1a10; color: #b0a684; }
+  </style>
+</head>
+<body>
+  <p><a href="/">← 首頁</a> · <a href="/blueprint/">系統運作藍圖（含流程圖）</a> · <a href="/docs/codeGraphic.html">codeGraphic</a></p>
+  <h1>架構摘要</h1>
+  <p>成交批次匯入分析倉 → K 線／每日報表／Top-N／摘要。Service 只依賴 port <code>TradeAnalyticsStore</code>，用設定切換 memory 或 ClickHouse。</p>
+  <table>
+    <tr><th>套件</th><th>主要類別</th><th>職責</th></tr>
+    <tr><td><code>api</code></td><td>TradeIngestController、AnalyticsController、DemoController</td><td>HTTP 入口；@Valid；不碰儲存層</td></tr>
+    <tr><td><code>application</code></td><td>TradeIngestService、OhlcvQueryService、AnalyticsReportService、DemoSeedService</td><td>分批匯入、查詢保護、VWAP、Demo 資料</td></tr>
+    <tr><td><code>domain</code></td><td>TradeTick、Candle、CandleInterval、SymbolDailyStats</td><td>不可變 record；週期白名單</td></tr>
+    <tr><td><code>infrastructure</code></td><td>TradeAnalyticsStore；memory.InMemoryColumnarStore；clickhouse.ClickHouseTradeStore／ClickHouseSql</td><td>port＋兩個 adapter；SQL 唯一出處</td></tr>
+    <tr><td><code>config</code></td><td>AnalyticsProperties、AnalyticsStoreConfig</td><td>依 <code>trading.analytics.store</code> 建立對應實作</td></tr>
+  </table>
+  <p>詳見倉庫 <code>docs/architecture.md</code>、<code>docs/資料庫設計.md</code>。</p>
+</body>
+</html>

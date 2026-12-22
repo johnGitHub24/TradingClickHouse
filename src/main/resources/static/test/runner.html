@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <title>TradingClickHouse UI Smoke Runner</title>
+  <link rel="icon" href="data:," />
+  <style>
+    body { font-family: "Segoe UI", "Noto Sans TC", sans-serif; background: #0f1419; color: #e7eef6; padding: 1.5rem; max-width: 52rem; }
+    h1 { color: #3db8a0; margin: 0 0 .35rem; }
+    .sub { color: #9fb3c8; margin: 0 0 1rem; }
+    .case { border: 1px solid #2c3a4a; border-radius: .5rem; padding: .75rem .9rem; margin: .65rem 0; background: #171e27; }
+    .case.pass { border-color: #2ec27e; }
+    .case.fail { border-color: #c0392b; }
+    .case-head { display: flex; justify-content: space-between; gap: .75rem; align-items: baseline; }
+    .case-name { color: #c8d4e3; font-size: .92rem; margin: .25rem 0 .4rem; }
+    .note {
+      margin: 0; padding: .45rem .55rem; border-left: 3px solid #3db8a0;
+      background: #0b121c; color: #b8c9db; font-size: .86rem; line-height: 1.45;
+    }
+    .note strong { color: #9fd4ff; }
+    .result { margin-top: .45rem; font-size: .85rem; color: #8fa3bb; }
+    button { background: #171e27; color: #c8f0e8; border: 1px solid #3db8a0; padding: .5rem .9rem; border-radius: .35rem; cursor: pointer; font: inherit; }
+    button:disabled { opacity: .6; cursor: wait; }
+    #smoke-status { display: inline-block; margin-left: .75rem; color: #9fb3c8; }
+    a { color: #7ec8ff; }
+    .risk { margin-top: 2rem; }
+    .risk h2 { color: #3db8a0; font-size: 1.05rem; margin: 0 0 .35rem; }
+    .risk table { width: 100%; border-collapse: collapse; font-size: .82rem; }
+    .risk th, .risk td { border: 1px solid #2c3a4a; padding: .35rem .45rem; vertical-align: top; text-align: left; }
+    .risk th { background: #171e27; color: #9fd4ff; }
+  </style>
+</head>
+<body>
+  <h1>TradingClickHouse — UI Smoke Runner</h1>
+  <p class="sub">SEED-001 · OHLCV-001～003 · REPORT-001 · STATS-001 · INGEST-002 · BULK-001 · CONC-001 · DASH-001 — 每案下方 NOTE 說明測什麼功能（對齊 docs/testing.md）</p>
+  <p><a href="/">← 回首頁</a></p>
+  <button id="run" class="btn-run" data-testid="run-l1-smoke">RUN TESTING</button>
+  <span id="smoke-status" data-testid="smoke-status" data-value="idle">idle</span>
+  <div id="results"></div>
+
+  <section class="risk" data-testid="risk-cases">
+    <h2>風險情境測試（由 gradlew check 整合測試驗證）</h2>
+    <p class="sub">唯讀對照表，來源 <code>/test/risk-cases.json</code>（與 <code>docs/testing.md</code> §風險情境測試同步）。
+      「Runner」欄＝上方 RUN TESTING 是否也用瀏覽器真打 API 驗證；SQL 逐字檢查與真 ClickHouse 契約只在 Gradle 驗。</p>
+    <table>
+      <thead>
+        <tr><th>Case ID</th><th>類別</th><th>驗證內容</th><th>對應測試類別</th><th>Runner</th><th>這批抓到的真 bug</th></tr>
+      </thead>
+      <tbody id="risk-cases-body"></tbody>
+    </table>
+  </section>
+
+  <script type="module">
+    /* ?v= 避免瀏覽器快取舊 ES module（改 note 後仍缺 note 的常見原因） */
+    import { cases, renderRiskCases } from './suite.js?v=risk-cases';
+    renderRiskCases(document.getElementById('risk-cases-body'));
+    const results = document.getElementById('results');
+    const runBtn = document.getElementById('run');
+    const status = document.getElementById('smoke-status');
+    const ctx = {};
+
+    function renderCaseShell(c) {
+      const div = document.createElement('div');
+      div.className = 'case';
+      div.dataset.caseId = c.id;
+      div.innerHTML =
+        '<div class="case-head"><strong>' + c.id + '</strong><span class="status">…</span></div>' +
+        '<div class="case-name">' + (c.name || '') + '</div>' +
+        '<p class="note"><strong>NOTE：</strong>' + (c.note || '（缺 note — 違反 EOS C-03）') + '</p>' +
+        '<div class="result"></div>';
+      return div;
+    }
+
+    async function runAll() {
+      results.innerHTML = '';
+      runBtn.disabled = true;
+      status.dataset.value = 'running';
+      status.textContent = 'running';
+      let passed = 0;
+      for (const c of cases) {
+        if (!c.note || !String(c.note).trim()) {
+          const div = renderCaseShell(c);
+          div.classList.add('fail');
+          div.querySelector('.status').textContent = 'FAIL';
+          div.querySelector('.result').textContent = 'missing note (EOS C-03)';
+          results.appendChild(div);
+          continue;
+        }
+        const div = renderCaseShell(c);
+        results.appendChild(div);
+        try {
+          const msg = await c.run(ctx);
+          div.classList.add('pass');
+          div.querySelector('.status').textContent = 'PASS';
+          div.querySelector('.result').textContent = msg || c.name;
+          passed++;
+        } catch (e) {
+          div.classList.add('fail');
+          div.querySelector('.status').textContent = 'FAIL';
+          div.querySelector('.result').textContent = e && e.message ? e.message : String(e);
+        }
+      }
+      status.dataset.value = 'completed';
+      status.textContent = 'completed ' + passed + '/' + cases.length;
+      runBtn.disabled = false;
+      runBtn.textContent = 'SERVICE COMPLETED';
+    }
+    runBtn.addEventListener('click', runAll);
+  </script>
+</body>
+</html>

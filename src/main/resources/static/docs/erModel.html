@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>表設計教學（ClickHouse）— TradingClickHouse</title>
+  <script type="module">
+    import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs';
+    mermaid.initialize({ startOnLoad: true, theme: 'dark' });
+  </script>
+  <style>
+    body { font-family: "Segoe UI", "Noto Sans TC", sans-serif; background: #12100a; color: #f2eedf; padding: 1.5rem; max-width: 960px; margin: 0 auto; line-height: 1.65; }
+    a { color: #fde68a; }
+    code { background: #1d1a10; padding: .1rem .35rem; border-radius: 4px; }
+    pre { background: #0d0b06; border: 1px solid #3b3520; border-radius: 8px; padding: .8rem; overflow-x: auto; font-size: .86rem; }
+    .card { background: #1d1a10; border: 1px solid #3b3520; border-radius: 10px; padding: 1rem 1.1rem; margin: 0 0 1rem; }
+    .card h2 { margin: 0 0 .5rem; font-size: 1.05rem; color: #facc15; }
+    .mermaid { background: #0d0b06; border: 1px solid #3b3520; border-radius: 10px; padding: 1rem; overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; font-size: .9rem; margin: .5rem 0; }
+    th, td { border: 1px solid #3b3520; padding: .4rem .55rem; text-align: left; vertical-align: top; }
+    th { background: #0d0b06; color: #b0a684; }
+  </style>
+</head>
+<body>
+  <p><a href="/">← 首頁</a> · <a href="/blueprint/">系統運作藍圖</a> · <a href="/docs/glossary.html">名詞小辭典</a></p>
+  <h1>表設計教學：分析倉不是「把 PostgreSQL 的表搬過去」</h1>
+  <p>權威：倉庫 <code>docs/資料庫設計.md</code>、<code>docs/ER模型教學.md</code>；DDL 唯一出處 <code>ClickHouseSql.CREATE_TRADE_TICKS</code>。</p>
+
+  <section class="card">
+    <h2>1. 一張寬事實表，沒有外鍵</h2>
+    <p>OLTP 會把成交、商品、帳戶拆成多張表用外鍵連；OLAP 偏好<strong>一張寬事實表</strong>（每筆成交一列），JOIN 越少越快。商品名稱等維度資料很小，需要時再用 Dictionary 或小表 JOIN。</p>
+    <div class="mermaid">
+erDiagram
+  TRADE_TICKS {
+    String trade_id "冪等鍵"
+    LowCardinality_String symbol "ORDER BY 第 1 位"
+    DateTime64_3 trade_time "ORDER BY 第 2 位、分區依據"
+    Date trade_date "MATERIALIZED"
+    Decimal_18_2 price
+    UInt32 quantity
+    Enum8 side
+    DateTime64_3 ingested_at "版本欄"
+  }
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>2. DDL 逐行讀</h2>
+<pre>CREATE TABLE IF NOT EXISTS trade_ticks (
+    trade_id    String,
+    symbol      LowCardinality(String),          -- 字典編碼：幾十種代碼重複上億次
+    trade_time  DateTime64(3),                   -- 毫秒；以 Asia/Taipei 解讀
+    trade_date  Date MATERIALIZED toDate(trade_time),  -- 寫入時自動算，報表 WHERE 用
+    price       Decimal(18, 2),                  -- 金額不用 Float（避免 0.1+0.2 問題）
+    quantity    UInt32,
+    side        Enum8('BUY' = 1, 'SELL' = 2),    -- 1 byte
+    ingested_at DateTime64(3) DEFAULT now64(3),  -- ReplacingMergeTree 版本欄
+    INDEX idx_trade_id trade_id TYPE bloom_filter GRANULARITY 4
+)
+ENGINE = ReplacingMergeTree(ingested_at)
+PARTITION BY toYYYYMM(trade_time)
+ORDER BY (symbol, trade_time, trade_id)</pre>
+  </section>
+
+  <section class="card">
+    <h2>3. 三個決定效能的選擇</h2>
+    <table>
+      <tr><th>選擇</th><th>本倉的值</th><th>如果選錯</th></tr>
+      <tr><td>排序鍵</td><td><code>(symbol, trade_time, trade_id)</code></td><td>把 trade_time 放第一：查單一商品要掃所有商品的同時段</td></tr>
+      <tr><td>分區</td><td><code>toYYYYMM(trade_time)</code>（月）</td><td>按天分區：一年 365 個分區、part 數爆量，合併與查詢都變慢</td></tr>
+      <tr><td>引擎</td><td><code>ReplacingMergeTree(ingested_at)</code></td><td>用 MergeTree：重送的成交會被算兩次，報表與 K 線量變多</td></tr>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>4. 與 OLTP 表的對照（假設交易系統有 trade_fill 表）</h2>
+    <table>
+      <tr><th>面向</th><th>OLTP trade_fill</th><th>OLAP trade_ticks</th></tr>
+      <tr><td>主鍵</td><td>BIGSERIAL + UNIQUE(external_trade_id)</td><td>無唯一約束；排序鍵＋ReplacingMergeTree</td></tr>
+      <tr><td>寫入方式</td><td>每筆成交一個交易</td><td>批次 5000 筆一次 INSERT</td></tr>
+      <tr><td>刪除舊資料</td><td>DELETE WHERE …（逐列）</td><td>ALTER TABLE … DROP PARTITION 202501（整區）</td></tr>
+      <tr><td>典型查詢</td><td>WHERE id = ?</td><td>GROUP BY toStartOfInterval(…)</td></tr>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>5. 實際資料長什麼樣（種子日）</h2>
+    <table>
+      <tr><th>trade_id</th><th>symbol</th><th>trade_time</th><th>trade_date</th><th>price</th><th>quantity</th><th>side</th></tr>
+      <tr><td>SEED-20261222-01</td><td>TXF</td><td>2026-12-22 08:45:05.000</td><td>2026-12-22</td><td>18000.00</td><td>2</td><td>BUY</td></tr>
+      <tr><td>SEED-20261222-08</td><td>TXF</td><td>2026-12-22 08:50:00.000</td><td>2026-12-22</td><td>18050.00</td><td>2</td><td>BUY</td></tr>
+      <tr><td>SEED-20261222-11</td><td>MTX</td><td>2026-12-22 08:46:20.000</td><td>2026-12-22</td><td>18015.00</td><td>10</td><td>BUY</td></tr>
+    </table>
+    <p>以排序鍵排列後，磁碟上 MTX 的 4 筆在前、TXF 的 8 筆在後，各自依時間排好——所以「TXF 某時段」是一段連續資料。</p>
+  </section>
+</body>
+</html>

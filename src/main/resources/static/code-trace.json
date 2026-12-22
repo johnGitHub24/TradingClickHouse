@@ -1,0 +1,89 @@
+{
+  "_doc": "TradingClickHouse hover 呼叫鏈：data-trace → traces[key]；entries／methods 字典必覆蓋（CodeTraceMapTest 守護）。",
+  "entries": {
+    "HTTP POST /api/v1/demo/seed": "前台按「種子 Demo」：寫入 12 筆固定成交（TXF 8＋MTX 4），數字可手算",
+    "HTTP POST /api/v1/demo/bulk": "前台按「大量灌入」：產生 N 筆隨機漫步成交，分批寫入並回報吞吐量",
+    "HTTP GET /api/v1/ohlcv": "前台按「查 K 線」：指定商品＋週期＋時間窗，回傳每根 OHLCV",
+    "HTTP GET /api/v1/reports/daily": "前台按「每日報表」：每商品一列（筆數、量、金額、VWAP、買賣量、中位數）",
+    "HTTP GET /api/v1/stats/top-symbols": "前台按「成交金額 Top-N」：時間窗內依成交金額排序",
+    "HTTP GET /api/v1/stats/summary": "前台按「倉庫摘要」：總筆數、商品數、時間範圍、分區清單"
+  },
+  "methods": {
+    "com.trading.clickhouse.api.DemoController#seed": "HTTP 種子入口（薄 Controller，只委派）",
+    "com.trading.clickhouse.api.DemoController#bulk": "HTTP 大量灌入入口（筆數上限由 Service 檢查）",
+    "com.trading.clickhouse.api.AnalyticsController#ohlcv": "HTTP K 線入口：ISO 時間字串轉 LocalDateTime 後委派",
+    "com.trading.clickhouse.api.AnalyticsController#daily": "HTTP 每日報表入口",
+    "com.trading.clickhouse.api.AnalyticsController#topSymbols": "HTTP Top-N 入口（limit 預設 5）",
+    "com.trading.clickhouse.api.AnalyticsController#summary": "HTTP 倉庫摘要入口",
+    "com.trading.clickhouse.application.DemoSeedService#seed": "產生 12 筆 SEED-yyyyMMdd-nn 成交（tradeId 固定，所以重按是冪等）",
+    "com.trading.clickhouse.application.DemoSeedService#bulk": "以交易日當亂數種子產生 N 筆 BULK-… 成交（同日重灌同一批，冪等）並計時",
+    "com.trading.clickhouse.application.TradeIngestService#ingestTicks": "價格正規化成 2 位小數 → 每 5000 筆一批寫入 → 統計 inserted／duplicates",
+    "com.trading.clickhouse.application.OhlcvQueryService#query": "三道守門：週期白名單、from < to、預估根數 ≤ 5000；通過才查分析倉",
+    "com.trading.clickhouse.application.AnalyticsReportService#dailyReport": "取每商品日統計，在 Service 層算 VWAP＝金額 ÷ 量（2 位、四捨五入）",
+    "com.trading.clickhouse.application.AnalyticsReportService#topSymbols": "檢查 limit 1～50 與時間窗後，交給分析倉排序",
+    "com.trading.clickhouse.application.AnalyticsReportService#summary": "直接回傳分析倉摘要",
+    "com.trading.clickhouse.infrastructure.TradeAnalyticsStore#insertNew": "分析倉 port：只寫入沒見過的 tradeId（memory＝HashSet；ClickHouse＝IN 查重＋ReplacingMergeTree）",
+    "com.trading.clickhouse.infrastructure.TradeAnalyticsStore#ohlcv": "分析倉 port：切桶聚合（memory＝欄式陣列掃描；ClickHouse＝toStartOfInterval＋argMin/argMax）",
+    "com.trading.clickhouse.infrastructure.TradeAnalyticsStore#dailyStats": "分析倉 port：每商品一天的量、金額、OHLC、買賣量、中位數（ClickHouse＝sumIf／quantileExact）",
+    "com.trading.clickhouse.infrastructure.TradeAnalyticsStore#topSymbolsByTurnover": "分析倉 port：依成交金額 DESC 排序取前 N",
+    "com.trading.clickhouse.infrastructure.TradeAnalyticsStore#summary": "分析倉 port：總筆數、商品數、時間範圍、分區（ClickHouse＝system.parts）"
+  },
+  "traces": {
+    "action:seed": {
+      "entry": { "kind": "HTTP", "method": "POST", "path": "/api/v1/demo/seed" },
+      "zh": "種子：12 筆固定成交 → 批次匯入（冪等）",
+      "chain": [
+        "com.trading.clickhouse.api.DemoController#seed",
+        "com.trading.clickhouse.application.DemoSeedService#seed",
+        "com.trading.clickhouse.application.TradeIngestService#ingestTicks",
+        "com.trading.clickhouse.infrastructure.TradeAnalyticsStore#insertNew"
+      ]
+    },
+    "action:bulk": {
+      "entry": { "kind": "HTTP", "method": "POST", "path": "/api/v1/demo/bulk" },
+      "zh": "大量灌入：N 筆隨機漫步 → 每 5000 筆一批寫入 → 吞吐量",
+      "chain": [
+        "com.trading.clickhouse.api.DemoController#bulk",
+        "com.trading.clickhouse.application.DemoSeedService#bulk",
+        "com.trading.clickhouse.application.TradeIngestService#ingestTicks",
+        "com.trading.clickhouse.infrastructure.TradeAnalyticsStore#insertNew"
+      ]
+    },
+    "action:ohlcv": {
+      "entry": { "kind": "HTTP", "method": "GET", "path": "/api/v1/ohlcv" },
+      "zh": "K 線：守門（週期／時間窗／根數）→ 切桶聚合 OHLCV",
+      "chain": [
+        "com.trading.clickhouse.api.AnalyticsController#ohlcv",
+        "com.trading.clickhouse.application.OhlcvQueryService#query",
+        "com.trading.clickhouse.infrastructure.TradeAnalyticsStore#ohlcv"
+      ]
+    },
+    "action:daily": {
+      "entry": { "kind": "HTTP", "method": "GET", "path": "/api/v1/reports/daily" },
+      "zh": "每日報表：分析倉聚合 → Service 算 VWAP",
+      "chain": [
+        "com.trading.clickhouse.api.AnalyticsController#daily",
+        "com.trading.clickhouse.application.AnalyticsReportService#dailyReport",
+        "com.trading.clickhouse.infrastructure.TradeAnalyticsStore#dailyStats"
+      ]
+    },
+    "action:top": {
+      "entry": { "kind": "HTTP", "method": "GET", "path": "/api/v1/stats/top-symbols" },
+      "zh": "成交金額排行 Top-N",
+      "chain": [
+        "com.trading.clickhouse.api.AnalyticsController#topSymbols",
+        "com.trading.clickhouse.application.AnalyticsReportService#topSymbols",
+        "com.trading.clickhouse.infrastructure.TradeAnalyticsStore#topSymbolsByTurnover"
+      ]
+    },
+    "action:summary": {
+      "entry": { "kind": "HTTP", "method": "GET", "path": "/api/v1/stats/summary" },
+      "zh": "分析倉摘要：筆數、商品、時間範圍、分區",
+      "chain": [
+        "com.trading.clickhouse.api.AnalyticsController#summary",
+        "com.trading.clickhouse.application.AnalyticsReportService#summary",
+        "com.trading.clickhouse.infrastructure.TradeAnalyticsStore#summary"
+      ]
+    }
+  }
+}

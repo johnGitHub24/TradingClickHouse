@@ -1,0 +1,413 @@
+{
+  "_doc": "首頁「範例 ⇄ 程式 對照」▼ 重點程式內容（唯一來源）。key＝index.html 的 data-ref（相對 com.trading.clickhouse.）或 data-peek（doc:）。StoryCodeMapTest（STORY-001）守護。",
+  "snippets": {
+    "api.AnalyticsController#ohlcv": {
+      "title": "K 線 HTTP 入口：只做型別轉換，邏輯全在 Service",
+      "flow": [
+        "flowchart LR",
+        "  A[\"GET /api/v1/ohlcv\"]:::io --> B[\"@DateTimeFormat ISO 轉 LocalDateTime\"]",
+        "  B -->|格式錯| E[\"400 invalid value for from\"]:::err",
+        "  B --> C[\"OhlcvQueryService.query\"]",
+        "  C --> D[\"200 OhlcvResponse\"]:::ok"
+      ],
+      "code": [
+        "@GetMapping(\"/ohlcv\")",
+        "public OhlcvResponse ohlcv(@RequestParam String symbol,",
+        "                          @RequestParam(defaultValue = \"1m\") String interval,",
+        "                          @RequestParam @DateTimeFormat(iso = ISO.DATE_TIME) LocalDateTime from,",
+        "                          @RequestParam @DateTimeFormat(iso = ISO.DATE_TIME) LocalDateTime to) {",
+        "    return ohlcvService.query(symbol, interval, from, to); // 薄 Controller：不碰儲存層",
+        "}"
+      ],
+      "cases": [
+        {
+          "title": "前台「查 K 線」實際送出的參數（交易日整天）",
+          "headers": ["參數", "值", "說明"],
+          "rows": [
+            ["symbol", "TXF", "下拉選單"],
+            ["interval", "5m", "下拉選單；預設 5m"],
+            ["from", "2026-12-22T00:00:00", "交易日 00:00（含）"],
+            ["to", "2026-12-23T00:00:00", "隔天 00:00（不含）→ 半開區間"]
+          ],
+          "emphasis": [3]
+        },
+        {
+          "title": "格式錯誤直接 400（不進 Service）",
+          "headers": ["輸入", "HTTP", "error"],
+          "rows": [
+            ["from=2026/12/22", "400", "invalid value for from"],
+            ["少了 to", "400", "missing parameter: to"]
+          ],
+          "danger": [0, 1]
+        }
+      ],
+      "notes": [
+        "Controller 只負責 HTTP ⇄ Java 型別；驗證、查詢保護、聚合都在下層，方便單元測試。",
+        "時間用 ISO-8601 本地時間（不帶時區），分析倉以交易所時區 Asia/Taipei 解讀。",
+        "錯誤由 GlobalExceptionHandler 統一成 {\"error\": …, \"status\": 400}。"
+      ]
+    },
+    "application.OhlcvQueryService#query": {
+      "title": "三道守門：週期白名單 → 時間窗 → 根數上限",
+      "flow": [
+        "flowchart TD",
+        "  A[\"query(symbol, interval, from, to)\"]:::io --> B{\"symbol 符合 [A-Z0-9]{2,10}？\"}",
+        "  B -->|否| X1[\"400 invalid symbol\"]:::err",
+        "  B -->|是| C{\"interval 在白名單？\"}",
+        "  C -->|否| X2[\"400 unsupported interval\"]:::err",
+        "  C -->|是| D{\"from < to？\"}",
+        "  D -->|否| X3[\"400 from must be before to\"]:::err",
+        "  D -->|是| E{\"ceil(秒數 ÷ 週期) ≤ 5000？\"}",
+        "  E -->|否| X4[\"400 time window too large\"]:::err",
+        "  E -->|是| F[(\"store.ohlcv\")]:::db --> G[\"OhlcvResponse\"]:::ok"
+      ],
+      "code": [
+        "CandleInterval interval = CandleInterval.fromCode(intervalCode)",
+        "        .orElseThrow(() -> ApiException.badRequest(\"unsupported interval: \" + intervalCode));",
+        "if (!from.isBefore(to)) {",
+        "    throw ApiException.badRequest(\"from must be before to\");",
+        "}",
+        "long seconds = Duration.between(from, to).getSeconds();",
+        "long candles = Math.ceilDiv(seconds, interval.seconds()); // 預估最多幾根",
+        "if (candles > maxCandles) {                                 // 預設 5000",
+        "    throw ApiException.badRequest(\"time window too large: \" + candles + \" candles > max \" + maxCandles);",
+        "}",
+        "List<Candle> rows = store.ohlcv(symbol, interval, from, to);"
+      ],
+      "cases": [
+        {
+          "title": "根數上限（max-candles = 5000）",
+          "headers": ["週期", "時間窗", "預估根數", "結果"],
+          "rows": [
+            ["1m", "1 天", "1440", "200 OK"],
+            ["5m", "7 天", "2016", "200 OK"],
+            ["1m", "7 天", "10080", "400 time window too large"],
+            ["1d", "1 年", "365", "200 OK"]
+          ],
+          "emphasis": [0, 1, 3],
+          "danger": [2]
+        },
+        {
+          "title": "其他守門",
+          "headers": ["輸入", "結果"],
+          "rows": [
+            ["interval=2m", "400 unsupported interval: 2m (allowed: 1m, 5m, 15m, 1h, 1d)"],
+            ["from = to", "400 from must be before to"],
+            ["symbol=txf（小寫）", "400 invalid symbol"]
+          ],
+          "danger": [0, 1, 2]
+        }
+      ],
+      "notes": [
+        "週期白名單同時是安全機制：ClickHouse 的 INTERVAL n UNIT 不能用 ? 綁定，只能拼字串——拼的是 enum 常數，不是使用者輸入。",
+        "預估根數用 ceilDiv（無條件進位），寧可多估不少估。",
+        "OLAP 查詢便宜但不免費；對外開放的分析 API 一定要有查詢保護。"
+      ]
+    },
+    "infrastructure.memory.InMemoryColumnarStore#ohlcv": {
+      "title": "欄式掃描：只讀 time／price／qty 三欄，依桶起點累加",
+      "flow": [
+        "flowchart TD",
+        "  A[\"bySymbol.get(symbol)\"]:::db --> B{\"有這個商品？\"}",
+        "  B -->|否| Z[\"空清單\"]",
+        "  B -->|是| C[\"for i in 0..size：讀 times[i]\"]",
+        "  C --> D{\"from ≤ t < to？\"}",
+        "  D -->|否| C",
+        "  D -->|是| E[\"bucket = interval.bucketStart(t)\"]",
+        "  E --> F[\"buckets[bucket].add(t, id, price, qty, side)\"]",
+        "  F --> C",
+        "  C -->|掃完| G[\"TreeMap 依桶排序 → List<Candle>\"]:::ok"
+      ],
+      "code": [
+        "SymbolColumns col = bySymbol.get(symbol);        // ① 依 symbol 分片（= ORDER BY 第一鍵）",
+        "if (col == null) { return List.of(); }",
+        "TreeMap<LocalDateTime, TickAggregator> buckets = new TreeMap<>();",
+        "for (int i = 0; i < col.size; i++) {",
+        "    long t = col.times[i];                       // ② 只讀時間欄就能過濾",
+        "    if (t < fromMs || t >= toMs) { continue; }   //    半開區間 [from, to)",
+        "    LocalDateTime bucket = interval.bucketStart(fromMillis(t)); // ③ 向下取整到週期起點",
+        "    buckets.computeIfAbsent(bucket, b -> new TickAggregator())",
+        "            .add(t, col.tradeIds.get(i), col.prices.get(i), col.quantities[i], col.side(i));",
+        "}"
+      ],
+      "cases": [
+        {
+          "title": "TXF 種子 1m 切桶（08:49:59 與 08:50:00 是兩根）",
+          "headers": ["成交時間", "價", "量", "所屬桶（1m）"],
+          "rows": [
+            ["08:45:05", "18000", "2", "08:45"],
+            ["08:45:30", "18010", "1", "08:45"],
+            ["08:45:50", "17995", "3", "08:45"],
+            ["08:49:59", "18040", "1", "08:49"],
+            ["08:50:00", "18050", "2", "08:50（邊界歸新桶）"]
+          ],
+          "emphasis": [4]
+        },
+        {
+          "title": "TXF 種子 5m 結果",
+          "headers": ["Bucket", "O", "H", "L", "C", "V", "筆數"],
+          "rows": [
+            ["08:45", "18000", "18040", "17995", "18040", "14", "7"],
+            ["08:50", "18050", "18050", "18050", "18050", "2", "1"]
+          ],
+          "emphasis": [0]
+        }
+      ],
+      "notes": [
+        "欄式＝同一欄放同一個陣列；查 K 線不碰 tradeId 以外的字串欄，這就是 ClickHouse 快的主因（I/O 只讀需要的欄）。",
+        "讀鎖：多個查詢可同時進行；寫入（insertNew）拿寫鎖時查詢稍等。",
+        "ClickHouse 版本見 ClickHouseSql#ohlcv：toStartOfInterval＋GROUP BY bucket，邏輯一模一樣。"
+      ]
+    },
+    "infrastructure.memory.TickAggregator#add": {
+      "title": "OHLC 累加：open／close 依 (時間, tradeId) 決定，與到達順序無關",
+      "flow": [
+        "flowchart TD",
+        "  A[\"add(time, id, price, qty, side)\"]:::io --> B{\"(time,id) 比目前 open 更早？\"}",
+        "  B -->|是| C[\"open = price\"]",
+        "  B -->|否| D{\"(time,id) 比目前 close 更晚？\"}",
+        "  C --> D",
+        "  D -->|是| E[\"close = price\"]",
+        "  D -->|否| F[\"high/low/volume/turnover 累加\"]",
+        "  E --> F",
+        "  F --> G[\"BUY/SELL 拆量 + 記錄口數（中位數用）\"]:::ok"
+      ],
+      "code": [
+        "// 步驟 1：open／close 依 (time, id) 取最早／最晚，與到達順序無關",
+        "if (open == null || before(time, id, openTime, openId)) {",
+        "    open = price; openTime = time; openId = id;",
+        "}",
+        "if (close == null || before(closeTime, closeId, time, id)) {",
+        "    close = price; closeTime = time; closeId = id;",
+        "}",
+        "// 步驟 2：極值、量、金額",
+        "high = high == null || price.compareTo(high) > 0 ? price : high;",
+        "low = low == null || price.compareTo(low) < 0 ? price : low;",
+        "volume += qty;",
+        "turnover = turnover.add(price.multiply(BigDecimal.valueOf(qty)));"
+      ],
+      "cases": [
+        {
+          "title": "亂序到達：08:45 這根的 open 仍是 18000",
+          "headers": ["到達順序", "成交時間", "價", "加入後 open", "加入後 close"],
+          "rows": [
+            ["1", "08:45:50", "17995", "17995", "17995"],
+            ["2", "08:45:05", "18000", "18000（更早 → 取代）", "17995"],
+            ["3", "08:45:30", "18010", "18000", "17995（不是更晚 → 不變）"]
+          ],
+          "emphasis": [1]
+        },
+        {
+          "title": "中位數口數（quantileExact(0.5)：排序後取索引 floor(n/2)）",
+          "headers": ["商品", "口數（排序後）", "n", "索引", "中位數"],
+          "rows": [
+            ["TXF", "1,1,1,2,2,2,3,4", "8", "4", "2"],
+            ["MTX", "3,4,5,10", "4", "2", "5"]
+          ]
+        }
+      ],
+      "notes": [
+        "用「第一個加進來的當 open」在亂序補檔時會錯；以 (trade_time, trade_id) 比大小，對應 ClickHouse argMin／argMax 的 tuple 排序。",
+        "同一毫秒的兩筆以 tradeId 字典序決勝，保證兩種儲存實作結果一致（決定性）。",
+        "中位數需要全部值，所以累加器保留口數陣列；ClickHouse 的 quantileExact 也是精確計算（另有近似版 quantile）。"
+      ]
+    },
+    "infrastructure.clickhouse.ClickHouseSql#ohlcv": {
+      "title": "同一件事的 ClickHouse SQL：toStartOfInterval＋argMin／argMax＋FINAL",
+      "flow": [
+        "flowchart LR",
+        "  A[\"trade_ticks FINAL\"]:::db --> B[\"WHERE symbol=? AND time 在 [?, ?)\"]",
+        "  B --> C[\"toStartOfInterval(trade_time, INTERVAL 5 MINUTE)\"]",
+        "  C --> D[\"GROUP BY bucket\"]",
+        "  D --> E[\"argMin/max/min/argMax/sum/count\"]:::ok"
+      ],
+      "code": [
+        "SELECT toString(toStartOfInterval(trade_time, %s)) AS bucket, -- %s 來自 enum 白名單",
+        "       argMin(price, (trade_time, trade_id))       AS open,",
+        "       max(price)                                  AS high,",
+        "       min(price)                                  AS low,",
+        "       argMax(price, (trade_time, trade_id))       AS close,",
+        "       sum(quantity)                               AS volume,",
+        "       count()                                     AS trades,",
+        "       sum(price * quantity)                       AS turnover",
+        "FROM trade_ticks FINAL                             -- 合併前也只看到去重後的一列",
+        "WHERE symbol = ? AND trade_time >= ? AND trade_time < ?",
+        "GROUP BY bucket",
+        "ORDER BY bucket"
+      ],
+      "cases": [
+        {
+          "title": "週期 enum → INTERVAL 片段（唯一拼進 SQL 的字串）",
+          "headers": ["API interval", "enum", "SQL 片段"],
+          "rows": [
+            ["1m", "ONE_MINUTE", "INTERVAL 1 MINUTE"],
+            ["5m", "FIVE_MINUTES", "INTERVAL 5 MINUTE"],
+            ["1h", "ONE_HOUR", "INTERVAL 1 HOUR"],
+            ["1d", "ONE_DAY", "INTERVAL 1 DAY"]
+          ]
+        },
+        {
+          "title": "表設計如何加速這條查詢",
+          "headers": ["設計", "效果"],
+          "rows": [
+            ["ORDER BY (symbol, trade_time, trade_id)", "稀疏主索引直接跳到 TXF 的時段，不掃全表"],
+            ["PARTITION BY toYYYYMM(trade_time)", "只讀交易日所在月份的分區"],
+            ["price Decimal(18,2)", "金額不失真（不用 Float）"],
+            ["ReplacingMergeTree + FINAL", "重送的 tradeId 只算一次"]
+          ]
+        }
+      ],
+      "notes": [
+        "使用者值全部走 ? 綁定；CH-001（ClickHouseSqlTest）逐字檢查 SQL 不含使用者字串。",
+        "FINAL 讓結果當下正確但較慢；資料量很大時可改定期 OPTIMIZE 或建物化彙總表（Materialized View）。",
+        "bucket 以 toString 回傳，Java 端用本地時間解析，避免 JDBC 驅動做時區轉換。"
+      ]
+    },
+    "application.TradeIngestService#ingestTicks": {
+      "title": "批次匯入：每 5000 筆一批，冪等由儲存層保證",
+      "flow": [
+        "flowchart TD",
+        "  A[\"ticks（N 筆）\"]:::io --> B[\"切成每段 batchSize=5000\"]",
+        "  B --> C[\"normalize：price.setScale(2)\"]",
+        "  C -->|超過 2 位小數| X[\"400 price has more than 2 decimals\"]:::err",
+        "  C --> D[(\"store.insertNew(chunk)：只寫新的 tradeId\")]:::db",
+        "  D --> E[\"inserted += 回傳值；batches++\"]",
+        "  E --> B",
+        "  B -->|全部完成| F[\"duplicates = N − inserted；更新 Prometheus 計數器\"]:::ok"
+      ],
+      "code": [
+        "for (int i = 0; i < ticks.size(); i += batchSize) {",
+        "    List<TradeTick> chunk = new ArrayList<>(Math.min(batchSize, ticks.size() - i));",
+        "    for (TradeTick t : ticks.subList(i, Math.min(ticks.size(), i + batchSize))) {",
+        "        chunk.add(normalize(t));                 // 價格統一 2 位小數",
+        "    }",
+        "    inserted += store.insertNew(chunk);          // 冪等：同 tradeId 只寫一次",
+        "    batches++;",
+        "}",
+        "int duplicates = ticks.size() - inserted;",
+        "insertedCounter.increment(inserted);              // analytics.ingest.trades{result=inserted}",
+        "duplicateCounter.increment(duplicates);"
+      ],
+      "cases": [
+        {
+          "title": "種子按兩次（同一交易日）",
+          "headers": ["第幾次", "received", "inserted", "duplicates", "batches"],
+          "rows": [
+            ["1", "12", "12", "0", "1"],
+            ["2", "12", "0", "12", "1"]
+          ],
+          "emphasis": [1]
+        },
+        {
+          "title": "大量灌入 20000 筆（batch-size 5000）",
+          "headers": ["動作", "inserted", "duplicates", "batches"],
+          "rows": [
+            ["第一次灌入", "20000", "0", "4"],
+            ["同日再灌一次（同亂數種子 → 同 tradeId）", "0", "20000", "4"]
+          ],
+          "emphasis": [1]
+        }
+      ],
+      "notes": [
+        "ClickHouse 每次 INSERT 產生一個 data part；逐筆寫會讓背景合併追不上（Too many parts），所以「少次大批」是硬規則。",
+        "冪等鍵是 tradeId：memory 用 HashSet，ClickHouse 用匯入前 IN 查重＋ReplacingMergeTree 雙保險。",
+        "/actuator/prometheus 搜尋 analytics_ingest_trades_total 可看到 inserted／duplicate 兩條曲線。"
+      ]
+    },
+    "application.AnalyticsReportService#dailyReport": {
+      "title": "每日報表：儲存層聚合，Service 統一算 VWAP",
+      "flow": [
+        "flowchart LR",
+        "  A[\"dailyReport(tradeDate)\"]:::io --> B[(\"store.dailyStats\")]:::db",
+        "  B --> C[\"每商品：trades/volume/turnover/OHLC/買賣量/中位數\"]",
+        "  C --> D[\"VWAP = turnover ÷ volume（2 位, HALF_UP）\"]",
+        "  D --> E[\"DailyReportResponse\"]:::ok"
+      ],
+      "code": [
+        "List<DailyReportRow> rows = store.dailyStats(tradeDate).stream()",
+        "        .map(AnalyticsReportService::toRow)        // 在這裡補上 VWAP",
+        "        .toList();",
+        "",
+        "static BigDecimal vwap(BigDecimal turnover, long volume) {",
+        "    if (volume == 0) { return BigDecimal.ZERO.setScale(2); }",
+        "    return turnover.divide(BigDecimal.valueOf(volume), 2, RoundingMode.HALF_UP);",
+        "}"
+      ],
+      "cases": [
+        {
+          "title": "種子日每日報表",
+          "headers": ["Symbol", "筆數", "量", "成交金額", "VWAP", "O / H / L / C", "買 / 賣", "中位數"],
+          "rows": [
+            ["MTX", "4", "22", "396264", "18012.00", "18002 / 18020 / 18002 / 18020", "15 / 7", "5"],
+            ["TXF", "8", "16", "288315", "18019.69", "18000 / 18050 / 17995 / 18050", "12 / 4", "2"]
+          ],
+          "emphasis": [1]
+        },
+        {
+          "title": "VWAP 怎麼算（TXF）",
+          "headers": ["步驟", "算式", "結果"],
+          "rows": [
+            ["成交金額", "36000+18010+53985+18020+36060+72100+18040+36100", "288315"],
+            ["÷ 成交量", "288315 ÷ 16", "18019.6875"],
+            ["四捨五入 2 位", "HALF_UP", "18019.69"]
+          ],
+          "emphasis": [2]
+        }
+      ],
+      "notes": [
+        "VWAP 集中在 Service 算：memory 與 ClickHouse 的除法精度不同，放一處才保證兩種實作數字一模一樣。",
+        "買賣量用 sumIf(quantity, side='BUY')：一次掃描同時得到兩個條件加總，不必跑兩次查詢。",
+        "報表依 symbol 排序（MTX 在 TXF 前）；成交金額排行請看 Top-N（MTX 396264 > TXF 288315）。"
+      ]
+    },
+    "doc:fe-demo-flow": {
+      "label": "app.js",
+      "title": "前台 Demo 流程與 SVG K 線（紅漲綠跌）",
+      "flow": [
+        "flowchart LR",
+        "  A[\"種子 Demo\"]:::io --> B[\"POST /demo/seed\"]",
+        "  B --> C[\"查 K 線 GET /ohlcv\"]",
+        "  C --> D[\"drawCandles：影線＋實體＋量柱\"]:::ok",
+        "  C --> E[\"每日報表 GET /reports/daily\"]",
+        "  E --> F[\"Top-N GET /stats/top-symbols\"]:::ok"
+      ],
+      "code": [
+        "async function runDemo() {",
+        "  await seed();     // POST /api/v1/demo/seed?tradeDate=…",
+        "  await ohlcv();    // GET /api/v1/ohlcv?symbol=TXF&interval=5m&from=D&to=D+1",
+        "  await daily();    // GET /api/v1/reports/daily?tradeDate=…",
+        "  await top();      // GET /api/v1/stats/top-symbols?from=…&to=…&limit=5",
+        "}",
+        "// drawCandles：收 >= 開 → 紅（上漲）；收 < 開 → 綠（下跌）",
+        "const up = Number(c.close) >= Number(c.open);",
+        "const color = up ? '#ef4444' : '#22c55e';"
+      ],
+      "cases": [
+        {
+          "title": "TXF 1m 各根顏色",
+          "headers": ["Bucket", "O", "C", "顏色"],
+          "rows": [
+            ["08:45", "18000", "17995", "綠（跌）"],
+            ["08:46", "18020", "18030", "紅（漲）"],
+            ["08:47", "18025", "18025", "紅（平盤歸紅）"]
+          ]
+        },
+        {
+          "title": "前台按鈕 ↔ API",
+          "headers": ["按鈕", "API", "data-trace"],
+          "rows": [
+            ["種子 Demo", "POST /api/v1/demo/seed", "action:seed"],
+            ["查 K 線", "GET /api/v1/ohlcv", "action:ohlcv"],
+            ["每日報表", "GET /api/v1/reports/daily", "action:daily"],
+            ["大量灌入", "POST /api/v1/demo/bulk", "action:bulk"]
+          ]
+        }
+      ],
+      "notes": [
+        "前台不做任何計算（OHLC、VWAP 全由後端算），只負責畫；避免前後端數字不一致。",
+        "伺服器字串進 innerHTML 前一律 esc()；日期用本機時區（不用 toISOString，避免台北早上 8 點前變成前一天）。",
+        "大量灌入預設灌到交易日前一天，不會打亂種子日的教學數字。"
+      ]
+    }
+  }
+}

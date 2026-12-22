@@ -1,0 +1,88 @@
+server:
+  port: 8109
+
+spring:
+  config:
+    import: optional:file:./.env[.properties]
+  application:
+    name: trading-clickhouse
+
+trading:
+  analytics:
+    # memory＝Java 欄式儲存（預設，免 Docker，進 check）；clickhouse＝真 ClickHouse（clickhouse profile）
+    store: memory
+    # 匯入時每批最多幾筆送進儲存層（ClickHouse 偏好大批次 INSERT，逐筆寫會產生大量小 part）
+    batch-size: 5000
+    # K 線查詢保護：單次最多回幾根，避免 1m 查一整年把服務拖垮
+    max-candles: 5000
+    # 「大量灌入」上限
+    bulk-max-count: 200000
+    clickhouse:
+      url: ${CLICKHOUSE_URL:jdbc:clickhouse://localhost:8123/analytics}
+      username: ${CLICKHOUSE_USER:trading}
+      password: ${CLICKHOUSE_PASSWORD:}
+      init-schema: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: always
+  info:
+    env:
+      enabled: true
+
+info:
+  app:
+    name: TradingClickHouse
+    description: Historical trades OLAP analytics (OHLCV / reports / stats) on ClickHouse
+    version: 0.1.0-SNAPSHOT
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+
+startup:
+  info:
+    enabled: true
+    project-name: TradingClickHouse
+    frontend: static
+    home-path: /
+    auth: false
+    h2: false
+    api-docs: true
+    probe: true
+    extra-paths: /test/runner.html,/swagger-ui.html,/blueprint/,/manual/
+
+---
+spring:
+  config:
+    activate:
+      on-profile: test
+
+server:
+  port: 0
+
+startup:
+  info:
+    enabled: false
+
+---
+# 真 ClickHouse：先 docker compose up -d clickhouse（密碼走 .env 的 CLICKHOUSE_PASSWORD，無預設）
+spring:
+  config:
+    activate:
+      on-profile: clickhouse
+
+trading:
+  analytics:
+    store: clickhouse
+    clickhouse:
+      password: ${CLICKHOUSE_PASSWORD}
+
+startup:
+  info:
+    related-urls: ClickHouse Play|http://localhost:8123/play

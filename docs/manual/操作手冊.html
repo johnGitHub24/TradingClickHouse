@@ -1,0 +1,85 @@
+<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><title>TradingClickHouse 操作手冊</title>
+<style>
+:root{--bg:#0f1720;--card:#16212d;--line:#26384a;--fg:#e6edf3;--muted:#8b9cb3;--acc:#4da3ff;--red:#ff3b30}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.7 "Microsoft JhengHei",system-ui,sans-serif}
+.wrap{max-width:1180px;margin:0 auto;padding:24px}a{color:var(--acc)}code{background:#0b1218;border:1px solid var(--line);border-radius:4px;padding:0 5px}
+.muted{color:var(--muted)}nav.toc{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 20px}
+table.acc{border-collapse:collapse;width:100%;margin:8px 0 20px}table.acc td,table.acc th{border:1px solid var(--line);padding:6px 10px;text-align:left}
+#overview{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 20px;margin:20px 0}
+.ov-chapter{border:1px dashed var(--line);border-radius:10px;padding:10px}.ov-ch-title{font-weight:700;margin-bottom:8px}
+.ov-steps{display:flex;flex-wrap:wrap;align-items:center;gap:6px}.ov-arrow,.ov-down{color:var(--acc);font-weight:700}
+.ov-node{display:flex;flex-direction:column;width:170px;background:#0b1218;border:1px solid var(--line);border-radius:8px;overflow:hidden;text-decoration:none;color:var(--fg);font-size:13px}
+.ov-node img{width:100%;height:96px;object-fit:cover;object-position:top}.ov-node span{padding:4px 8px}
+.chapter>h2{border-left:5px solid var(--acc);padding-left:10px;margin-top:40px}
+.step{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 20px;margin:18px 0}
+.step .no{background:var(--acc);color:#04111f;border-radius:6px;padding:0 8px;margin-right:8px}
+.shot img{width:100%;border:1px solid var(--line);border-radius:8px;display:block}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:20px}@media(max-width:860px){.cols{grid-template-columns:1fr}}
+ol.callouts{list-style:none;padding:0}ol.callouts li{margin:6px 0;display:flex;gap:8px}
+.num{flex:none;width:24px;height:24px;border-radius:50%;background:var(--red);color:#fff;font-weight:700;text-align:center;line-height:24px}
+.case{display:inline-block;background:#0b1218;border:1px solid var(--line);border-radius:999px;padding:0 10px;font-size:12px}
+footer{color:var(--muted);border-top:1px solid var(--line);margin-top:40px;padding-top:12px}
+</style></head><body><div class="wrap">
+<header><h1>TradingClickHouse 操作手冊</h1><p class="muted">歷史成交 → OHLCV K 線 → 每日報表（VWAP）→ Top-N 統計（自動截圖＋編號標註）</p>
+<p class="muted">2026/12/22 10:54:35 · <code>http://localhost:8109</code> · <code>docs/run-manual.ps1</code></p></header>
+<h2>前置條件</h2><table class="acc"><tr><th>項目</th><th>值</th><th>說明</th></tr><tr><td>網址</td><td><code>http://localhost:8109/</code></td><td>Gradle bootRun（勿對 *Application 綠箭頭）</td></tr><tr><td>倉庫</td><td><code>store=memory</code></td><td>預設欄式記憶體倉；<code>clickhouse</code> profile 換真 ClickHouse，畫面相同</td></tr><tr><td>驗證</td><td><code>check.ps1</code></td><td>單元＋整合不進本手冊</td></tr><tr><td>重產</td><td><code>.\docs\run-manual.ps1</code></td><td>bootRun UP 後執行；標註找不到即失敗</td></tr></table>
+<section id="overview"><h2>導覽圖</h2><p class="muted">點縮圖跳步驟。</p><div class="ov-chapter"><div class="ov-ch-title">1. 開始：Demo 入口與種子</div><div class="ov-steps"><a class="ov-node" href="#step-overview"><img src="shots/01-overview.png" alt=""><span><b>1.1</b> 首頁全貌：Demo 入口與操作列</span></a><span class="ov-arrow">→</span><a class="ov-node" href="#step-seed"><img src="shots/02-seed.png" alt=""><span><b>1.2</b> 種子 Demo：TXF 8 筆＋MTX 4 筆</span></a></div></div><div class="ov-down">↓</div><div class="ov-chapter"><div class="ov-ch-title">2. 查詢：K 線、報表、Top-N</div><div class="ov-steps"><a class="ov-node" href="#step-ohlcv"><img src="shots/03-ohlcv.png" alt=""><span><b>2.1</b> 查 K 線：TXF 1 分鐘</span></a><span class="ov-arrow">→</span><a class="ov-node" href="#step-daily"><img src="shots/04-daily.png" alt=""><span><b>2.2</b> 每日報表：VWAP、買賣量、中位數</span></a><span class="ov-arrow">→</span><a class="ov-node" href="#step-top"><img src="shots/05-top.png" alt=""><span><b>2.3</b> 成交金額 Top-N</span></a></div></div><div class="ov-down">↓</div><div class="ov-chapter"><div class="ov-ch-title">3. 大量灌入與背後程式</div><div class="ov-steps"><a class="ov-node" href="#step-bulk"><img src="shots/06-bulk.png" alt=""><span><b>3.1</b> 大量灌入：隨機漫步 20,000 筆</span></a><span class="ov-arrow">→</span><a class="ov-node" href="#step-hover"><img src="shots/07-hover.png" alt=""><span><b>3.2</b> hover 呼叫鏈：K 線按鈕 tip</span></a><span class="ov-arrow">→</span><a class="ov-node" href="#step-story"><img src="shots/08-story.png" alt=""><span><b>3.3</b> 重點程式：流程圖＋程式＋案例表</span></a></div></div></section>
+<nav class="toc"><h2>目錄</h2><ol><li><a href="#ch-start">1. 開始：Demo 入口與種子</a><ol><li><a href="#step-overview">1.1 首頁全貌：Demo 入口與操作列</a></li><li><a href="#step-seed">1.2 種子 Demo：TXF 8 筆＋MTX 4 筆</a></li></ol></li><li><a href="#ch-query">2. 查詢：K 線、報表、Top-N</a><ol><li><a href="#step-ohlcv">2.1 查 K 線：TXF 1 分鐘</a></li><li><a href="#step-daily">2.2 每日報表：VWAP、買賣量、中位數</a></li><li><a href="#step-top">2.3 成交金額 Top-N</a></li></ol></li><li><a href="#ch-ops">3. 大量灌入與背後程式</a><ol><li><a href="#step-bulk">3.1 大量灌入：隨機漫步 20,000 筆</a></li><li><a href="#step-hover">3.2 hover 呼叫鏈：K 線按鈕 tip</a></li><li><a href="#step-story">3.3 重點程式：流程圖＋程式＋案例表</a></li></ol></li></ol></nav>
+<section class="chapter" id="ch-start"><h2>1. 開始：Demo 入口與種子</h2><article class="step" id="step-overview">
+  <h3><span class="no">1.1</span>首頁全貌：Demo 入口與操作列</h3>
+  <p class="purpose">一頁看懂入口：上方教學捷徑，中間操作列，下方 K 線／報表／Top-N 面板。</p>
+  <a class="shot" href="shots/01-overview.png" target="_blank"><img src="shots/01-overview.png" alt="首頁全貌：Demo 入口與操作列" loading="lazy"></a>
+  <div class="cols"><div><h4>畫面標註</h4><ol class="callouts"><li><span class="num">1</span>Demo 入口：名詞小辭典（第一個）／操作手冊／藍圖／Runner</li><li><span class="num">2</span>目前倉庫：memory 或 clickhouse</li><li><span class="num">3</span>種子 Demo：寫入 12 筆教學成交</li><li><span class="num">4</span>查 K 線（依商品／週期）</li></ol></div>
+  <div><h4>操作步驟</h4><ol><li>開啟 http://localhost:8109/</li><li>確認右上倉庫徽章</li><li>需要名詞時先點「名詞小辭典」</li></ol><h4>預期結果</h4><p>首頁載入；Demo 入口、倉庫徽章與操作按鈕可見。</p>
+  <h4>API／案例</h4><p><code>GET /actuator/health · GET /api/v1/stats/summary</code></p><p><span class="case">DASH-001</span></p></div></div></article>
+<article class="step" id="step-seed">
+  <h3><span class="no">1.2</span>種子 Demo：TXF 8 筆＋MTX 4 筆</h3>
+  <p class="purpose">寫入固定 12 筆教學成交（含一筆亂序到達）。同日再按一次全部算重複，不會灌出雙倍成交量。</p>
+  <a class="shot" href="shots/02-seed.png" target="_blank"><img src="shots/02-seed.png" alt="種子 Demo：TXF 8 筆＋MTX 4 筆" loading="lazy"></a>
+  <div class="cols"><div><h4>畫面標註</h4><ol class="callouts"><li><span class="num">1</span>交易日（預設今日）</li><li><span class="num">2</span>種子 Demo</li><li><span class="num">3</span>提示：新寫入／重複筆數</li><li><span class="num">4</span>摘要區顯示回應 JSON</li></ol></div>
+  <div><h4>操作步驟</h4><ol><li>確認 tradeDate</li><li>按「種子 Demo」</li><li>看 toast 的 inserted／duplicates</li></ol><h4>預期結果</h4><p>inserted=12；duplicates=0（首次 12／0，重按 0／12）</p>
+  <h4>API／案例</h4><p><code>POST /api/v1/demo/seed?tradeDate=</code></p><p><span class="case">SEED-001</span> <span class="case">INGEST-002</span></p></div></div><details class="trace"><summary>背後程式 <code>action:seed</code></summary><p>種子：12 筆固定成交 → 批次匯入（冪等）</p><ol><li><code>com.trading.clickhouse.api.DemoController#seed</code></li><li><code>com.trading.clickhouse.application.DemoSeedService#seed</code></li><li><code>com.trading.clickhouse.application.TradeIngestService#ingestTicks</code></li><li><code>com.trading.clickhouse.infrastructure.TradeAnalyticsStore#insertNew</code></li></ol></details></article></section>
+<section class="chapter" id="ch-query"><h2>2. 查詢：K 線、報表、Top-N</h2><article class="step" id="step-ohlcv">
+  <h3><span class="no">2.1</span>查 K 線：TXF 1 分鐘</h3>
+  <p class="purpose">同一批成交依時間切桶聚合成 K 線；開盤＝最早一筆、收盤＝最晚一筆（亂序到達也正確）。</p>
+  <a class="shot" href="shots/03-ohlcv.png" target="_blank"><img src="shots/03-ohlcv.png" alt="查 K 線：TXF 1 分鐘" loading="lazy"></a>
+  <div class="cols"><div><h4>畫面標註</h4><ol class="callouts"><li><span class="num">1</span>週期白名單：1m／5m／15m／1h／1d</li><li><span class="num">2</span>K 線：紅漲綠跌，下方灰柱為成交量</li><li><span class="num">3</span>每根 O／H／L／C／V 明細</li></ol></div>
+  <div><h4>操作步驟</h4><ol><li>商品選 TXF、週期選 1m</li><li>按「查 K 線」</li><li>對照第一根：O18000 H18010 L17995 C17995 V6</li></ol><h4>預期結果</h4><p>candles=5；第一根 O18000 H18010 L17995 C17995 V6</p>
+  <h4>API／案例</h4><p><code>GET /api/v1/ohlcv?symbol=&amp;interval=&amp;from=&amp;to=</code></p><p><span class="case">OHLCV-001</span> <span class="case">OHLCV-002</span></p></div></div><details class="trace"><summary>背後程式 <code>action:ohlcv</code></summary><p>K 線：守門（週期／時間窗／根數）→ 切桶聚合 OHLCV</p><ol><li><code>com.trading.clickhouse.api.AnalyticsController#ohlcv</code></li><li><code>com.trading.clickhouse.application.OhlcvQueryService#query</code></li><li><code>com.trading.clickhouse.infrastructure.TradeAnalyticsStore#ohlcv</code></li></ol></details></article>
+<article class="step" id="step-daily">
+  <h3><span class="no">2.2</span>每日報表：VWAP、買賣量、中位數</h3>
+  <p class="purpose">VWAP＝成交金額 ÷ 成交量（BigDecimal、2 位、HALF_UP），只在 Service 算一次，記憶體倉與 ClickHouse 結果一致。</p>
+  <a class="shot" href="shots/04-daily.png" target="_blank"><img src="shots/04-daily.png" alt="每日報表：VWAP、買賣量、中位數" loading="lazy"></a>
+  <div class="cols"><div><h4>畫面標註</h4><ol class="callouts"><li><span class="num">1</span>每日報表</li><li><span class="num">2</span>每商品一列：筆數／量／金額／VWAP／買賣量／中位數</li></ol></div>
+  <div><h4>操作步驟</h4><ol><li>按「每日報表」</li><li>對照 TXF VWAP 18019.69、MTX VWAP 18012.00</li></ol><h4>預期結果</h4><p>TXF VWAP=18019.69（量 16）；MTX VWAP=18012（量 22）</p>
+  <h4>API／案例</h4><p><code>GET /api/v1/reports/daily?tradeDate=</code></p><p><span class="case">REPORT-001</span></p></div></div><details class="trace"><summary>背後程式 <code>action:daily</code></summary><p>每日報表：分析倉聚合 → Service 算 VWAP</p><ol><li><code>com.trading.clickhouse.api.AnalyticsController#daily</code></li><li><code>com.trading.clickhouse.application.AnalyticsReportService#dailyReport</code></li><li><code>com.trading.clickhouse.infrastructure.TradeAnalyticsStore#dailyStats</code></li></ol></details></article>
+<article class="step" id="step-top">
+  <h3><span class="no">2.3</span>成交金額 Top-N</h3>
+  <p class="purpose">GROUP BY 商品後依成交金額排序；分析庫最擅長的「掃大量列、回少量列」。</p>
+  <a class="shot" href="shots/05-top.png" target="_blank"><img src="shots/05-top.png" alt="成交金額 Top-N" loading="lazy"></a>
+  <div class="cols"><div><h4>畫面標註</h4><ol class="callouts"><li><span class="num">1</span>成交金額 Top-N（limit 5）</li><li><span class="num">2</span>依成交金額排序：MTX 量大排第一</li></ol></div>
+  <div><h4>操作步驟</h4><ol><li>按「成交金額 Top-N」</li><li>確認 MTX 在 TXF 之前</li></ol><h4>預期結果</h4><p>第一名=MTX（396264）</p>
+  <h4>API／案例</h4><p><code>GET /api/v1/stats/top-symbols?from=&amp;to=&amp;limit=5</code></p><p><span class="case">STATS-001</span></p></div></div><details class="trace"><summary>背後程式 <code>action:top</code></summary><p>成交金額排行 Top-N</p><ol><li><code>com.trading.clickhouse.api.AnalyticsController#topSymbols</code></li><li><code>com.trading.clickhouse.application.AnalyticsReportService#topSymbols</code></li><li><code>com.trading.clickhouse.infrastructure.TradeAnalyticsStore#topSymbolsByTurnover</code></li></ol></details></article></section>
+<section class="chapter" id="ch-ops"><h2>3. 大量灌入與背後程式</h2><article class="step" id="step-bulk">
+  <h3><span class="no">3.1</span>大量灌入：隨機漫步 20,000 筆</h3>
+  <p class="purpose">模擬真實寫入量：分批 5,000 筆一次 INSERT（ClickHouse 喜歡大批、少次）。</p>
+  <a class="shot" href="shots/06-bulk.png" target="_blank"><img src="shots/06-bulk.png" alt="大量灌入：隨機漫步 20,000 筆" loading="lazy"></a>
+  <div class="cols"><div><h4>畫面標註</h4><ol class="callouts"><li><span class="num">1</span>灌入日（預設交易日前一天，不污染教學數字）</li><li><span class="num">2</span>筆數（上限 200,000）</li><li><span class="num">3</span>大量灌入</li><li><span class="num">4</span>回應：inserted／batches（每批 5,000）</li></ol></div>
+  <div><h4>操作步驟</h4><ol><li>保留預設日期與筆數</li><li>按「大量灌入」</li><li>看 batches 數</li></ol><h4>預期結果</h4><p>inserted=20000；batches=4</p>
+  <h4>API／案例</h4><p><code>POST /api/v1/demo/bulk?tradeDate=&amp;count=</code></p><p><span class="case">BULK-001</span></p></div></div><details class="trace"><summary>背後程式 <code>action:bulk</code></summary><p>大量灌入：N 筆隨機漫步 → 每 5000 筆一批寫入 → 吞吐量</p><ol><li><code>com.trading.clickhouse.api.DemoController#bulk</code></li><li><code>com.trading.clickhouse.application.DemoSeedService#bulk</code></li><li><code>com.trading.clickhouse.application.TradeIngestService#ingestTicks</code></li><li><code>com.trading.clickhouse.infrastructure.TradeAnalyticsStore#insertNew</code></li></ol></details></article>
+<article class="step" id="step-hover">
+  <h3><span class="no">3.2</span>hover 呼叫鏈：K 線按鈕 tip</h3>
+  <p class="purpose">不黑箱：滑鼠懸停即可看到實際呼叫鏈（EOS 機制 4）。</p>
+  <a class="shot" href="shots/07-hover.png" target="_blank"><img src="shots/07-hover.png" alt="hover 呼叫鏈：K 線按鈕 tip" loading="lazy"></a>
+  <div class="cols"><div><h4>畫面標註</h4><ol class="callouts"><li><span class="num">1</span>帶 data-trace 的查 K 線鈕</li><li><span class="num">2</span>tooltip：HTTP 入口→Controller→Service→Store 中文</li></ol></div>
+  <div><h4>操作步驟</h4><ol><li>把滑鼠移到「查 K 線」</li><li>閱讀 tip 內容</li></ol><h4>預期結果</h4><p>出現 trace-tip；含 AnalyticsController／OhlcvQueryService／TradeAnalyticsStore。</p>
+  <h4>API／案例</h4><p><code>（前端）/code-trace.json</code></p><p><span class="case">TRACE-001</span> <span class="case">DASH-001</span></p></div></div><details class="trace"><summary>背後程式 <code>action:ohlcv</code></summary><p>K 線：守門（週期／時間窗／根數）→ 切桶聚合 OHLCV</p><ol><li><code>com.trading.clickhouse.api.AnalyticsController#ohlcv</code></li><li><code>com.trading.clickhouse.application.OhlcvQueryService#query</code></li><li><code>com.trading.clickhouse.infrastructure.TradeAnalyticsStore#ohlcv</code></li></ol></details></article>
+<article class="step" id="step-story">
+  <h3><span class="no">3.3</span>重點程式：流程圖＋程式＋案例表</h3>
+  <p class="purpose">每列「▼ 重點程式」展開該方法的流程圖與案例數字，直接對照畫面上的結果。</p>
+  <a class="shot" href="shots/08-story.png" target="_blank"><img src="shots/08-story.png" alt="重點程式：流程圖＋程式＋案例表" loading="lazy"></a>
+  <div class="cols"><div><h4>畫面標註</h4><ol class="callouts"><li><span class="num">1</span>範例 ⇄ 程式 對照</li><li><span class="num">2</span>展開後：流程圖、精華程式、案例數據表</li></ol></div>
+  <div><h4>操作步驟</h4><ol><li>捲到「範例 ⇄ 程式 對照」</li><li>按第一列「▼ 重點程式」</li></ol><h4>預期結果</h4><p>展開區含流程圖、程式摘錄與至少 2 列案例。</p>
+  <h4>API／案例</h4><p><code>（前端）/story-code.json</code></p><p><span class="case">STORY-001</span></p></div></div></article></section>
+<footer><p>重產：服務 UP 後執行 <code>.\docs\run-manual.ps1</code>。劇本 <code>docs/manual/flows.mjs</code>。</p></footer>
+</div></body></html>

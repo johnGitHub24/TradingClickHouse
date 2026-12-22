@@ -1,0 +1,37 @@
+# TradingClickHouse — 選用：真 ClickHouse（預設 memory 分析倉不需要 Docker）
+#
+# 用法：
+#   .\scripts\init-env.ps1              # 產生 .env（CLICKHOUSE_PASSWORD 隨機值）
+#   docker compose up -d clickhouse     # 起 ClickHouse（HTTP 8123／native 9000）
+#   .\gradlew.bat bootRun --args="--spring.profiles.active=clickhouse"
+#   .\gradlew.bat clickhouseTest        # 真 ClickHouse 契約測試（不進 check）
+#
+# 密碼只從 .env 的 CLICKHOUSE_PASSWORD 來，這裡不寫預設值（EOS security.md §機密與 .env SOP）。
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8
+    container_name: trading-clickhouse
+    ports:
+      - "8123:8123"   # HTTP（JDBC、/play 網頁查詢）
+      - "9000:9000"   # native（clickhouse-client）
+    environment:
+      CLICKHOUSE_DB: analytics
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-trading}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set CLICKHOUSE_PASSWORD in .env (run scripts/init-env.ps1)}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+      # 伺服器時區＝交易所時區：DateTime64 以台北時間解讀，toDate／toStartOfInterval 才切在正確的日界與時界
+      TZ: Asia/Taipei
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8123/ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  clickhouse-data:

@@ -1,0 +1,24 @@
+﻿# All hidden files/dirs - local only (exception: this file)
+.*
+!.gitignore
+
+build/
+out/
+bin/
+*.iml
+*.log
+*.log.err
+hs_err_pid*.log
+replay_pid*.log
+bash.exe.stackdump
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+*.zip
+**/__pycache__/
+*.pyc
+Thumbs.db
+
+# 測試報告（check 每次重產，不進版控；EOS 統一規則）
+**/static/docs/reports/

@@ -1,0 +1,141 @@
+plugins {
+    id 'java'
+    id 'org.springframework.boot' version '4.2.1'
+    id 'io.spring.dependency-management' version '1.1.7'
+}
+
+group = 'com.trading'
+version = '0.1.0-SNAPSHOT'
+
+java {
+    toolchain { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+repositories { mavenCentral() }
+
+dependencies {
+    implementation 'org.springframework.boot:spring-boot-starter-webmvc'
+    implementation 'org.springframework.boot:spring-boot-starter-validation'
+    implementation 'org.springframework.boot:spring-boot-starter-actuator'
+    implementation 'io.micrometer:micrometer-registry-prometheus'
+    implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:3.3.0'
+    // ClickHouse 路徑（trading.analytics.store=clickhouse）：只用 spring-jdbc＋Hikari，不引 starter-jdbc，
+    // 預設 memory 模式就不會自動組 DataSource。
+    implementation 'org.springframework:spring-jdbc'
+    implementation 'com.zaxxer:HikariCP'
+    runtimeOnly 'com.clickhouse:clickhouse-jdbc:0.11.3:all'
+    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
+}
+
+tasks.named('test') {
+    description = 'Runs unit tests (excludes @Tag integration / clickhouse)'
+    useJUnitPlatform {
+        excludeTags 'integration', 'clickhouse'
+    }
+    def codeTrace = file('src/main/resources/static/code-trace.json')
+    if (codeTrace.exists()) {
+        inputs.file(codeTrace)
+    }
+    def storyCode = file('src/main/resources/static/story-code.json')
+    if (storyCode.exists()) {
+        inputs.file(storyCode)
+    }
+}
+
+tasks.register('integrationTest', Test) {
+    description = 'Runs integration tests (@Tag integration; memory store, no Docker)'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform {
+        includeTags 'integration'
+    }
+    shouldRunAfter tasks.named('test')
+}
+
+// 真 ClickHouse 契約測試：需先 docker compose up -d clickhouse；不進 check
+tasks.register('clickhouseTest', Test) {
+    description = 'Runs @Tag clickhouse against a live ClickHouse (CLICKHOUSE_URL); NOT part of check'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform {
+        includeTags 'clickhouse'
+    }
+    // 連線資訊取自 .env（與 docker-compose 同一份密碼）；OS 環境變數優先
+    def dotEnv = rootProject.file('.env')
+    if (dotEnv.exists()) {
+        dotEnv.readLines('UTF-8').findAll { it ==~ /^\s*[A-Za-z_][A-Za-z0-9_]*\s*=.*/ }.each { line ->
+            def (k, v) = line.split('=', 2)*.trim()
+            if (!System.getenv(k)) {
+                environment k, v
+            }
+        }
+    }
+}
+
+tasks.named('check') {
+    dependsOn tasks.named('integrationTest')
+}
+
+tasks.named('processResources') {
+    duplicatesStrategy = DuplicatesStrategy.INCLUDE
+    from('docs/manual') {
+        include '*.html', '*.md', 'shots/*.png'
+        exclude 'shots/_fail-*.png'
+        into 'static/manual'
+        duplicatesStrategy = DuplicatesStrategy.INCLUDE
+    }
+}
+
+springBoot {
+    mainClass = 'com.trading.clickhouse.TradingClickHouseApplication'
+}
+
+tasks.named('bootRun') {
+    group = 'application'
+    description = 'Run backend at http://localhost:8109'
+    jvmArgs = [
+            '-Dfile.encoding=UTF-8',
+            '-Dstdout.encoding=UTF-8',
+            '-Dstderr.encoding=UTF-8',
+            '-Dsun.stdout.encoding=UTF-8',
+            '-Dsun.stderr.encoding=UTF-8'
+    ]
+}
+
+tasks.register('aggregateJavadoc', Javadoc) {
+    group = 'documentation'
+    description = 'Generate JavaDoc HTML into docs/javadoc'
+    dependsOn tasks.named('classes')
+    source = sourceSets.main.allJava
+    classpath = files(sourceSets.main.compileClasspath, sourceSets.main.output)
+    destinationDir = file("${rootDir}/docs/javadoc")
+    title = "TradingClickHouse ${version} API"
+    options.encoding = 'UTF-8'
+    options.charSet = 'UTF-8'
+    options.addStringOption('Xdoclint:none', '-quiet')
+    failOnError = false
+}
+
+tasks.register('initEnv', Exec) {
+    group = 'application'
+    description = 'Create .env from env.example if missing (random secrets; never overwrites)'
+    def script = rootProject.file('scripts/init-env.ps1')
+    onlyIf { script.exists() && org.gradle.internal.os.OperatingSystem.current().isWindows() }
+    workingDir = rootProject.projectDir
+    commandLine 'powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script.absolutePath
+}
+
+tasks.named('bootRun') { dependsOn 'initEnv' }
+
+// D 級測試假值（clickhouse profile 才會用到 CLICKHOUSE_PASSWORD；memory 模式不需要）
+def testEnv = [
+        CLICKHOUSE_PASSWORD: 'test-clickhouse-password-not-for-prod',
+]
+tasks.withType(Test).matching { it.name != 'clickhouseTest' }.configureEach { environment testEnv }
